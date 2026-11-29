@@ -46,10 +46,16 @@
           <tbody id="logs-body"></tbody>
         </table>
       </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 10px;color:#1e3a8a;">Peer Defect Reports &amp; Error Screenshot Evidence</h3>
+        <div id="defects-area" style="font-size:13px;color:#64748b;">No peer defect reports submitted by this student yet.</div>
+      </div>
     </div>
   </main>
 
   <script>
+    let currentSid = "";
     async function init() {
       const pathParts = window.location.pathname.split("/").filter(Boolean);
       const initialId = pathParts.length >= 2 ? decodeURIComponent(pathParts[1]) : "";
@@ -72,6 +78,7 @@
 
     async function loadDetail(sid) {
       if (!sid) return;
+      currentSid = sid;
       const r = await fetch("/api/logs/" + encodeURIComponent(sid));
       if (!r.ok) return;
       const rec = await r.json();
@@ -106,6 +113,57 @@
             <td class="mono">${esc(row.detail || "")}</td>
           </tr>`).join("")
         : `<tr><td colspan="3" style="text-align:center;color:#15803d;font-weight:700;padding:18px;">Zero failures logged — all checks passed cleanly!</td></tr>`;
+
+      const reports = rec.peer_defect_reports || [];
+      const defEl = document.getElementById("defects-area");
+      if (!reports.length) {
+        defEl.innerHTML = `<div style="color:#64748b;">No peer defect reports submitted by this student yet.</div>`;
+      } else {
+        defEl.innerHTML = reports.map((rep, rIdx) => {
+          const items = (rep.results || []).map((item, iIdx) => {
+            const st = item.review_status || (item.verified_fault ? "auto_verified" : "not_reproduced");
+            const badgeColor = item.verified_fault ? "background:#dcfce7;color:#15803d;"
+              : (item.pending_review ? "background:#fef3c7;color:#92400e;" : "background:#fee2e2;color:#b91c1c;");
+            const badgeText = item.verified_fault ? (st === "approved" ? "Instructor Approved (+1)" : "Auto-Verified (+1)")
+              : (item.pending_review ? "Pending Screenshot Review" : (st === "rejected" ? "Rejected" : "Not Reproduced"));
+            const shotHtml = item.screenshot_b64
+              ? `<div style="margin-top:8px;"><a href="data:image/jpeg;base64,${item.screenshot_b64}" target="_blank" title="Click to open full-size screenshot"><img src="data:image/jpeg;base64,${item.screenshot_b64}" alt="Error proof screenshot" style="max-height:140px;max-width:100%;border-radius:6px;border:1px solid #cbd5e1;" /></a></div>`
+              : "";
+            const reviewBtns = item.category === "other"
+              ? `<div style="margin-top:8px;display:flex;gap:8px;">
+                  <button class="btn" style="background:#15803d;color:#fff;border-color:#15803d;" onclick="reviewDefect(${rIdx}, ${iIdx}, true)">Approve (+1 Peer Fault)</button>
+                  <button class="btn" style="background:#b91c1c;color:#fff;border-color:#b91c1c;" onclick="reviewDefect(${rIdx}, ${iIdx}, false)">Reject</button>
+                </div>`
+              : "";
+            return `<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin-top:8px;background:#f8fafc;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div><strong>#${item.index} [${esc(item.category)}]</strong> ${item.target_tool ? `<code>${esc(item.target_tool)}</code>` : ""}</div>
+                <span style="padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;${badgeColor}">${badgeText}</span>
+              </div>
+              ${item.description ? `<div style="margin-top:6px;"><strong>Description:</strong> ${esc(item.description)}</div>` : ""}
+              ${item.payload ? `<div class="mono" style="margin-top:4px;font-size:12px;color:#334155;"><strong>Payload:</strong> ${esc(item.payload)}</div>` : ""}
+              <div style="margin-top:4px;font-size:12.5px;color:#475569;">${esc(item.reason || "")}</div>
+              ${shotHtml}
+              ${reviewBtns}
+            </div>`;
+          }).join("");
+          return `<div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid #e2e8f0;">
+            <div style="font-size:13px;color:#0f172a;"><strong>Target Partner Repo:</strong> <a href="${esc(rep.partner_source || "")}" target="_blank">${esc(rep.partner_source || "")}</a> &nbsp;|&nbsp; <span style="color:#64748b;">${esc(rep.submitted_at || "")}</span></div>
+            ${items}
+          </div>`;
+        }).join("");
+      }
+    }
+
+    async function reviewDefect(reportIdx, itemIdx, approved) {
+      const r = await fetch("/api/logs/review-defect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ submission_id: currentSid, report_idx: reportIdx, item_idx: itemIdx, approved }),
+      });
+      if (r.ok) {
+        loadDetail(currentSid);
+      }
     }
 
     function esc(s) {

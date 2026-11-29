@@ -40,7 +40,7 @@ if str(_THIS_DIR) not in sys.path:
 
 from certificate import generate_certificate_pdf
 from evaluator_runner import EvaluationQueueRunner
-from submissions_store import SubmissionsStore, compress_avatar
+from submissions_store import SubmissionsStore, compress_avatar, compress_screenshot
 
 # Strict input validation regexes (zero special characters in text fields except GitHub URL)
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z .\-]{1,79}$")
@@ -672,6 +672,7 @@ class PollRequestHandler(BaseHTTPRequestHandler):
             for d in defects:
                 if not isinstance(d, dict):
                     continue
+                cat = str(d.get("category", "corrupt_json")).strip()
                 tname = str(d.get("target_tool", "")).strip()
                 if tname and not TOOL_NAME_RE.match(tname):
                     self._send_json(400, {"error": f"Invalid target_tool name: {tname!r}"})
@@ -680,11 +681,28 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                 if not FEEDBACK_TEXT_RE.match(desc):
                     self._send_json(400, {"error": "Defect description must not contain special characters."})
                     return
+                shot_data_url = str(d.get("screenshot_base64", "")).strip()
+                shot_b64 = ""
+                if shot_data_url:
+                    try:
+                        raw_b64 = shot_data_url.split(",", 1)[1] if "," in shot_data_url else shot_data_url
+                        shot_b64 = compress_screenshot(base64.b64decode(raw_b64))
+                    except Exception as exc:
+                        self._send_json(400, {"error": f"Invalid defect screenshot image: {exc}"})
+                        return
+                if cat == "other":
+                    if len(desc) < 10:
+                        self._send_json(400, {"error": "For 'Other' custom faults, describe the fault & reproduction steps (at least 10 characters)."})
+                        return
+                    if not shot_b64:
+                        self._send_json(400, {"error": "An error screenshot proof image (PNG/JPG) is required for 'Other' custom fault reports."})
+                        return
                 sanitized_defects.append({
                     "target_tool": tname,
-                    "category": str(d.get("category", "corrupt_json")).strip(),
+                    "category": cat,
                     "payload": str(d.get("payload", ""))[:2000],
                     "description": desc,
+                    "screenshot_b64": shot_b64,
                 })
 
             try:
@@ -742,6 +760,21 @@ class PollRequestHandler(BaseHTTPRequestHandler):
             self.submissions_store.update_submission_result(sid, {"status": "queued", "status_message": "Re-queued by instructor"})
             q_info = self.eval_runner.enqueue(sid)
             self._send_json(202, {"ok": True, "submission_id": sid, **q_info})
+
+        elif route == "/api/logs/review-defect":
+            sid = str(data.get("submission_id", "")).strip()
+            try:
+                r_idx = int(data["report_idx"])
+                i_idx = int(data["item_idx"])
+                approved = bool(data["approved"])
+            except (KeyError, TypeError, ValueError):
+                self._send_json(400, {"error": "submission_id, report_idx, item_idx, and approved are required."})
+                return
+            updated = self.submissions_store.review_peer_defect(sid, r_idx, i_idx, approved)
+            if not updated:
+                self._send_json(404, {"error": "Defect report item not found."})
+                return
+            self._send_json(200, {"ok": True, "peer_faults_found": updated.get("peer_faults_found", 0), "submission": updated})
 
         elif route == "/api/restore":
             s_count, f_count = self.submissions_store.import_backup(data)

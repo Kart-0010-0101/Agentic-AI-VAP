@@ -226,7 +226,22 @@ def test_upload_validation_grading_certificates_feedback_logs_and_defects(tmp_pa
         assert d1["status"] == "completed" and d1["total_score"] == 100 and d1["edge_cases_passed"] == 15
         assert d2["status"] == "completed" and d2["total_score"] == 0 and d2["unmodified_starter"] is True
 
-        # 3. Peer Defect Report replay against vulnerable partner repo
+        # 3. Peer Defect Report replay against vulnerable partner repo (+ Other with mandatory screenshot proof)
+        # Missing screenshot on 'other' must be rejected with HTTP 400
+        _expect_http(
+            400,
+            base + "/api/defect-report",
+            "POST",
+            {
+                "reporter_usn": "1AY23EC014",
+                "partner_repo_url": str(repo_vuln),
+                "defects": [
+                    {"category": "other", "description": "Custom tool crashes on empty telemetry list"},
+                ],
+            },
+            auth=STUDENT,
+        )
+
         st, _, raw_def = _req(
             base + "/api/defect-report",
             "POST",
@@ -236,6 +251,7 @@ def test_upload_validation_grading_certificates_feedback_logs_and_defects(tmp_pa
                 "defects": [
                     {"target_tool": "read_telemetry", "category": "corrupt_json", "payload": "{[broken", "description": "Crashes on bad JSON"},
                     {"target_tool": "read_telemetry", "category": "NaN", "payload": '[{"node_id":"N1","bus_v":"NaN"}]', "description": "Fails to quarantine NaN"},
+                    {"category": "other", "description": "Custom tool divides by zero on empty dataset", "screenshot_base64": photo_b64},
                 ],
             },
             auth=STUDENT,
@@ -243,7 +259,17 @@ def test_upload_validation_grading_certificates_feedback_logs_and_defects(tmp_pa
         assert st == 200
         def_res = json.loads(raw_def)
         assert def_res["report"]["verified_faults_found"] == 2
+        assert def_res["report"]["pending_review_count"] == 1
         assert def_res["reporter_total_faults_found"] == 2
+
+        # Instructor reviews and approves the screenshot-backed 'other' fault on /logs
+        st, _, raw_rev = _req(
+            base + "/api/logs/review-defect",
+            "POST",
+            {"submission_id": sid1, "report_idx": 0, "item_idx": 2, "approved": True},
+            auth=ADMIN,
+        )
+        assert st == 200 and json.loads(raw_rev)["peer_faults_found"] == 3
 
         # 4. Certificate lock enforced until instructor toggles unlock
         _expect_http(403, base + f"/certificate/{sid1}.pdf", auth=STUDENT)
@@ -271,7 +297,7 @@ def test_upload_validation_grading_certificates_feedback_logs_and_defects(tmp_pa
         st, _, raw_scores = _req(base + "/api/scores", auth=ADMIN)
         scores_payload = json.loads(raw_scores)
         assert scores_payload["leaderboard"][0]["usn"] == "1AY23EC014"
-        assert scores_payload["leaderboard"][0]["peer_faults_found"] == 2
+        assert scores_payload["leaderboard"][0]["peer_faults_found"] == 3
         assert scores_payload["feedback"]["count"] == 1
 
         st, _, raw_log = _req(base + f"/api/logs/{sid2}", auth=ADMIN)

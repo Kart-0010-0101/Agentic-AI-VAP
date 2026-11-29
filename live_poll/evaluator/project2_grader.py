@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from evaluator.groq_pool import GroqKeyPool
+from evaluator.project1_grader import _low_cpu_env
 
 
 def _pick_agent_target(repo_dir: Path) -> str | None:
@@ -35,16 +36,39 @@ def _run_student_pytest(repo_dir: Path, target: str) -> tuple[bool, int, list[di
     if not test_targets:
         return False, 0, [{"stage": "pytest", "check": "student_tests", "detail": "No student test_*.py files found"}]
 
+    import tempfile
+
+    site_code = (
+        "try:\n"
+        "    from chromadb.utils import embedding_functions as _ef\n"
+        "    _cls = getattr(_ef, 'ONNXMiniLM_L6_V2', None)\n"
+        "    if _cls is not None:\n"
+        "        _inst = None\n"
+        "        _orig = _cls.__new__\n"
+        "        def _cached(cls, *a, **k):\n"
+        "            global _inst\n"
+        "            if _inst is None:\n"
+        "                _inst = _orig(cls)\n"
+        "            return _inst\n"
+        "        _cls.__new__ = _cached\n"
+        "except Exception:\n"
+        "    pass\n"
+    )
     try:
-        res = subprocess.run(
-            [sys.executable, "-m", "pytest", *test_targets, "-q", "--tb=short"],
-            cwd=repo_dir,
-            capture_output=True,
-            text=True,
-            timeout=90,
-        )
+        with tempfile.TemporaryDirectory(prefix="vap_pyt_", ignore_cleanup_errors=True) as site_dir:
+            (Path(site_dir) / "sitecustomize.py").write_text(site_code, encoding="utf-8")
+            prev_pp = os.environ.get("PYTHONPATH", "")
+            pp = f"{site_dir}{os.pathsep}{repo_dir}" + (f"{os.pathsep}{prev_pp}" if prev_pp else "")
+            res = subprocess.run(
+                [sys.executable, "-m", "pytest", *test_targets, "-q", "--tb=short"],
+                cwd=repo_dir,
+                env=_low_cpu_env({"PYTHONPATH": pp}),
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
     except subprocess.TimeoutExpired:
-        return False, 0, [{"stage": "pytest", "check": "student_tests", "detail": "Student pytest suite timed out (90s)"}]
+        return False, 0, [{"stage": "pytest", "check": "student_tests", "detail": "Student pytest suite timed out (180s)"}]
 
     if res.returncode == 0:
         return True, len(test_targets), []
@@ -53,11 +77,8 @@ def _run_student_pytest(repo_dir: Path, target: str) -> tuple[bool, int, list[di
 
 
 def _run_live_groq_probe(repo_dir: Path, target: str, pool: GroqKeyPool) -> tuple[bool, list[dict[str, Any]]]:
-    """Attempt one live Groq run using the healthiest rotated API key; never fatal if rate-limited."""
+    """Attempt a live Groq run (mock_llm=False) rotating across up to 3 healthy API keys on 429/errors."""
     if not pool.has_keys():
-        return False, []
-    idx, api_key = pool.next_key()
-    if not api_key:
         return False, []
 
     probe = f"""
@@ -77,30 +98,39 @@ with tempfile.TemporaryDirectory(prefix="live_probe_", ignore_cleanup_errors=Tru
     rows = [json.loads(ln) for ln in trace_file.read_text(encoding="utf-8").splitlines()] if trace_file.is_file() else []
     print(json.dumps({{"ok": len(rows) >= 2, "steps": res.get("steps", len(rows))}}))
 """
-    env = dict(os.environ)
-    env["GROQ_API_KEY"] = api_key
-    try:
-        res = subprocess.run(
-            [sys.executable, "-c", probe],
-            cwd=repo_dir,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-    except subprocess.TimeoutExpired:
-        return False, [{"stage": "live_groq", "check": "live_run", "detail": "Live Groq probe timed out (60s)"}]
+    attempts = min(3, max(1, pool.size))
+    logs: list[dict[str, Any]] = []
+    for _ in range(attempts):
+        idx, api_key = pool.next_key()
+        if not api_key:
+            break
+        try:
+            res = subprocess.run(
+                [sys.executable, "-c", probe],
+                cwd=repo_dir,
+                env=_low_cpu_env({"GROQ_API_KEY": api_key}),
+                capture_output=True,
+                text=True,
+                timeout=90,
+            )
+        except subprocess.TimeoutExpired:
+            logs.append({"stage": "live_groq", "check": "live_run", "detail": f"Key #{idx + 1} timed out (90s)"})
+            continue
 
-    if res.returncode != 0:
-        err = res.stderr[-400:].strip()
-        if "429" in err:
-            pool.mark_rate_limited(idx, 12.0)
-        return False, [{"stage": "live_groq", "check": "live_run", "detail": f"Key #{idx + 1} failed: {err}"}]
-    try:
-        out = json.loads(res.stdout.strip().splitlines()[-1])
-        return bool(out.get("ok")), []
-    except Exception as exc:
-        return False, [{"stage": "live_groq", "check": "live_run", "detail": f"Parse error: {exc}"}]
+        if res.returncode != 0:
+            err = res.stderr[-400:].strip()
+            if "429" in err:
+                pool.mark_rate_limited(idx, 12.0)
+            logs.append({"stage": "live_groq", "check": "live_run", "detail": f"Key #{idx + 1} failed: {err}"})
+            continue
+        try:
+            out = json.loads(res.stdout.strip().splitlines()[-1])
+            if bool(out.get("ok")):
+                return True, []
+            logs.append({"stage": "live_groq", "check": "live_run", "detail": f"Key #{idx + 1} produced <2 trace rows: {out}"})
+        except Exception as exc:
+            logs.append({"stage": "live_groq", "check": "live_run", "detail": f"Key #{idx + 1} parse error: {exc}"})
+    return False, logs
 
 
 def grade_project2(
@@ -168,7 +198,14 @@ with tempfile.TemporaryDirectory(prefix="agent_probe_", ignore_cleanup_errors=Tr
     }}))
 """
     try:
-        res = subprocess.run([sys.executable, "-c", probe], cwd=repo_dir, capture_output=True, text=True, timeout=90)
+        res = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=repo_dir,
+            env=_low_cpu_env(),
+            capture_output=True,
+            text=True,
+            timeout=150,
+        )
     except subprocess.TimeoutExpired:
         return {
             "ran": True,
@@ -181,7 +218,7 @@ with tempfile.TemporaryDirectory(prefix="agent_probe_", ignore_cleanup_errors=Tr
             "speedup_pct": 0.0,
             "live_groq_verified": False,
             "student_pytest_ok": False,
-            "failure_logs": [{"stage": "agent", "check": "timeout", "detail": "Agent probe exceeded 90s timeout"}],
+            "failure_logs": [{"stage": "agent", "check": "timeout", "detail": "Agent probe exceeded 150s timeout"}],
         }
 
     if res.returncode != 0:

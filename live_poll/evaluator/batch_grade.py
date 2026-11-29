@@ -45,7 +45,7 @@ def evaluate_submission(
 
     try:
         static_res = audit_repository(workspace, vault=vault)
-        rag_res = grade_project1(workspace, vault=vault)
+        rag_res = grade_project1(workspace, vault=vault, pool=pool, run_live_probe=run_live_probe)
         agent_res = grade_project2(workspace, pool=pool, run_live_probe=run_live_probe)
         fault_res = run_fault_injection(workspace)
         score = compute_score(static_res, rag_res, agent_res, fault_res, allow_reference=allow_reference)

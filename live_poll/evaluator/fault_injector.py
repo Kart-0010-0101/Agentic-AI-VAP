@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from evaluator.project1_grader import _low_cpu_env
 from evaluator.project2_grader import _pick_agent_target
 
 
@@ -119,14 +120,21 @@ with tempfile.TemporaryDirectory(prefix="fault_probe_", ignore_cleanup_errors=Tr
     }}))
 """
     try:
-        res = subprocess.run([sys.executable, "-c", probe], cwd=repo_dir, capture_output=True, text=True, timeout=90)
+        res = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=repo_dir,
+            env=_low_cpu_env(),
+            capture_output=True,
+            text=True,
+            timeout=150,
+        )
     except subprocess.TimeoutExpired:
         return {
             "recovered_missing_file": False,
             "quarantined_corrupt_data": False,
             "handled_malformed_json": False,
             "blocked_path_traversal": False,
-            "failure_logs": [{"stage": "fault_injection", "check": "timeout", "detail": "Fault injection timed out (90s)"}],
+            "failure_logs": [{"stage": "fault_injection", "check": "timeout", "detail": "Fault injection timed out (150s)"}],
         }
 
     if res.returncode != 0:

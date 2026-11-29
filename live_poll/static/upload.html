@@ -646,14 +646,59 @@
       }
     }
 
-    // Peer defect rows
+    // Peer defect rows (supports automated dropdown categories + 'Other' custom faults with screenshot proof)
     let defectCounter = 0;
+    function resizeScreenshotToJpeg(file) {
+      return new Promise((resolve, reject) => {
+        if (file.size > 2 * 1024 * 1024) return reject(new Error("Screenshot must be under 2 MB."));
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const maxW = 1000;
+            const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
+            const w = Math.max(1, Math.round(img.naturalWidth * scale));
+            const h = Math.max(1, Math.round(img.naturalHeight * scale));
+            const c = document.createElement("canvas");
+            c.width = w;
+            c.height = h;
+            const ctx = c.getContext("2d");
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(c.toDataURL("image/jpeg", 0.8));
+          };
+          img.onerror = () => reject(new Error("Invalid screenshot image. Please pick a PNG or JPG."));
+          img.src = reader.result;
+        };
+        reader.onerror = () => reject(new Error("Could not read screenshot file."));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function updateDefectRowMode(div) {
+      const cat = div.querySelector(".d-cat").value;
+      const isOther = cat === "other";
+      div.querySelector(".d-payload-wrap").style.display = isOther ? "none" : "block";
+      div.querySelector(".d-tool-wrap").style.display = isOther ? "none" : "block";
+      div.querySelector(".d-desc-label").textContent = isOther
+        ? "Describe the Custom Fault & How to Reproduce It * (excluding dropdown faults)"
+        : "Brief Description (no special characters)";
+      div.querySelector(".d-desc").placeholder = isOther
+        ? "e.g. Custom thermal_derating_check divides by zero on empty input, or report omits quarantined row count..."
+        : "Describe the expected failure mode";
+      div.querySelector(".d-shot-label").textContent = isOther
+        ? "Error Screenshot Proof * (Required for Other — PNG / JPG, max 2 MB)"
+        : "Error Screenshot Proof (Optional for automated replay — PNG / JPG, max 2 MB)";
+    }
+
     function addDefectRow() {
       const container = document.getElementById("defect-rows");
       if (container.children.length >= 5) return;
       defectCounter++;
       const div = document.createElement("div");
       div.className = "defect-row";
+      div.dataset.shotB64 = "";
       div.innerHTML = `
         <div class="grid-2">
           <div>
@@ -665,22 +710,53 @@
               <option value="wrong_type">Wrong Root JSON Type</option>
               <option value="path_traversal">Path Traversal (../)</option>
               <option value="out_of_domain">Out-of-Domain RAG Query</option>
+              <option value="other">Other (Describe Custom Fault + Upload Screenshot)</option>
             </select>
           </div>
-          <div>
+          <div class="d-tool-wrap">
             <label>Target Tool (optional)</label>
-            <input class="d-tool" type="text" placeholder="e.g. read_telemetry or list_dir" maxlength="40" />
+            <input class="d-tool" type="text" placeholder="e.g. read_telemetry, list_dir, write_report" maxlength="40" />
           </div>
         </div>
-        <div style="margin-top:8px;">
+        <div class="d-payload-wrap" style="margin-top:8px;">
           <label>Adversarial Input Payload (JSON or path/query)</label>
           <textarea class="d-payload" rows="2" placeholder='e.g. [{"node_id":"T1","bus_v":"NaN","vds_peak_v":50,"temp_c":40}]'></textarea>
         </div>
         <div style="margin-top:8px;">
-          <label>Brief Description (no special characters)</label>
-          <input class="d-desc" type="text" placeholder="Describe the expected failure mode" maxlength="200" />
+          <label class="d-desc-label">Brief Description (no special characters)</label>
+          <textarea class="d-desc" rows="2" placeholder="Describe the expected failure mode" maxlength="550"></textarea>
+        </div>
+        <div style="margin-top:8px;">
+          <label class="d-shot-label">Error Screenshot Proof (Optional for automated replay — PNG / JPG, max 2 MB)</label>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <input class="d-shot-file" type="file" accept="image/png,image/jpeg,image/webp" style="flex:1;min-width:200px;" />
+            <img class="d-shot-prev" alt="Screenshot preview" style="display:none;max-height:64px;border-radius:6px;border:1px solid #cbd5e1;" />
+          </div>
         </div>`;
+      div.querySelector(".d-cat").addEventListener("change", () => updateDefectRowMode(div));
+      div.querySelector(".d-shot-file").addEventListener("change", async (ev) => {
+        const f = ev.target.files[0];
+        const prev = div.querySelector(".d-shot-prev");
+        if (!f) {
+          div.dataset.shotB64 = "";
+          prev.style.display = "none";
+          return;
+        }
+        try {
+          const dataUrl = await resizeScreenshotToJpeg(f);
+          div.dataset.shotB64 = dataUrl;
+          prev.src = dataUrl;
+          prev.style.display = "block";
+          showErr("defect-err", "");
+        } catch (err) {
+          div.dataset.shotB64 = "";
+          prev.style.display = "none";
+          ev.target.value = "";
+          showErr("defect-err", err.message || "Invalid screenshot.");
+        }
+      });
       container.appendChild(div);
+      updateDefectRowMode(div);
     }
     addDefectRow();
 
@@ -699,23 +775,40 @@
 
       const defects = [];
       for (const row of document.querySelectorAll("#defect-rows .defect-row")) {
+        const cat = row.querySelector(".d-cat").value;
         const payload = row.querySelector(".d-payload").value.trim();
         const desc = row.querySelector(".d-desc").value.trim();
-        if (!payload) continue;
-        if (!DESC_RE.test(desc)) return showErr("defect-err", "Defect description cannot contain special characters.");
-        defects.push({
-          category: row.querySelector(".d-cat").value,
-          target_tool: row.querySelector(".d-tool").value.trim(),
-          payload,
-          description: desc,
-        });
+        const shot = row.dataset.shotB64 || "";
+        if (cat === "other") {
+          if (!desc && !shot) continue;
+          if (desc.length < 10) return showErr("defect-err", "For 'Other' custom faults, describe the fault and steps to reproduce (at least 10 characters).");
+          if (!DESC_RE.test(desc)) return showErr("defect-err", "Defect description cannot contain special characters (use letters, digits, spaces, and .,-!?).");
+          if (!shot) return showErr("defect-err", "Please upload an error screenshot proof image (PNG/JPG) for your 'Other' custom fault.");
+          defects.push({
+            category: "other",
+            target_tool: "",
+            payload: "",
+            description: desc,
+            screenshot_base64: shot,
+          });
+        } else {
+          if (!payload) continue;
+          if (!DESC_RE.test(desc)) return showErr("defect-err", "Defect description cannot contain special characters.");
+          defects.push({
+            category: cat,
+            target_tool: row.querySelector(".d-tool").value.trim(),
+            payload,
+            description: desc,
+            screenshot_base64: shot,
+          });
+        }
       }
-      if (!defects.length) return showErr("defect-err", "Enter at least one adversarial payload.");
+      if (!defects.length) return showErr("defect-err", "Enter at least one adversarial payload or an 'Other' custom fault with screenshot proof.");
 
       const btn = document.getElementById("defect-btn");
       btn.disabled = true;
       btn.classList.add("uploading");
-      document.getElementById("defect-btn-text").textContent = "Replaying Defects Against Partner Repo...";
+      document.getElementById("defect-btn-text").textContent = "Replaying & Submitting Peer Defects...";
       try {
         const resp = await fetch("/api/defect-report", {
           method: "POST",
@@ -727,7 +820,9 @@
           showErr("defect-err", data.error || "Replay failed.");
         } else {
           const okEl = document.getElementById("defect-ok");
-          okEl.textContent = `Verified ${data.report.verified_faults_found} / ${data.report.submitted_count} faults! Your cumulative Peer Faults Found score is now ${data.reporter_total_faults_found}.`;
+          const pend = data.report.pending_review_count || 0;
+          const pendNote = pend > 0 ? ` (${pend} custom 'Other' fault(s) with screenshot queued for instructor review on /logs.)` : "";
+          okEl.textContent = `Auto-verified ${data.report.verified_faults_found} / ${data.report.submitted_count} fault(s)! Your cumulative Peer Faults Found score is now ${data.reporter_total_faults_found}.${pendNote}`;
           okEl.style.display = "block";
         }
       } catch {

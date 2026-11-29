@@ -47,6 +47,7 @@ def build_sanitized_telemetry(
         "rag_ood_total": int(rag_res.get("ood_total", 5)),
         "edge_cases_passed": int(rag_res.get("edge_cases_passed", 0)),
         "edge_cases_total": int(rag_res.get("edge_cases_total", 15)),
+        "live_groq_rag_verified": bool(rag_res.get("live_groq_rag_verified", False)),
         "trace_valid": bool(agent_res.get("trace_valid", False)),
         "run1_steps": int(agent_res.get("run1_steps", 0)),
         "run2_steps": int(agent_res.get("run2_steps", 0)),

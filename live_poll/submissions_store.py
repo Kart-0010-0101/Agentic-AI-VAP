@@ -49,6 +49,32 @@ def compress_avatar(photo_bytes: bytes, max_side: int = 384) -> tuple[bytes, str
     return jpeg_bytes, base64.b64encode(jpeg_bytes).decode("ascii")
 
 
+def compress_screenshot(raw_bytes: bytes, max_width: int = 960) -> str:
+    """Validate screenshot image magic bytes via Pillow, resize preserving aspect ratio, return base64 JPEG (~40-90 KB)."""
+    if len(raw_bytes) > 2 * 1024 * 1024:
+        raise ValueError("Screenshot exceeds 2 MB maximum file size.")
+    try:
+        im = Image.open(io.BytesIO(raw_bytes))
+        im.verify()
+        im = Image.open(io.BytesIO(raw_bytes))
+        if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+            rgba = im.convert("RGBA")
+            bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+            im = Image.alpha_composite(bg, rgba).convert("RGB")
+        else:
+            im = im.convert("RGB")
+    except Exception as exc:
+        raise ValueError("Uploaded screenshot is not a valid JPG, PNG, or WebP image.") from exc
+
+    w, h = im.size
+    if w > max_width:
+        new_h = max(1, int(h * (max_width / w)))
+        im = im.resize((max_width, new_h), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=78, optimize=True)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 class SubmissionsStore:
     """Persistent store using Neon Free Postgres (DATABASE_URL) with automatic local JSON fallback."""
 
@@ -255,6 +281,45 @@ class SubmissionsStore:
             extra_logs = report.get("failure_logs", [])
             if extra_logs:
                 rec["failure_logs"] = list(rec.get("failure_logs", [])) + extra_logs
+            self._persist_submission_pg(rec)
+            self._save_json()
+            return dict(rec)
+
+    def review_peer_defect(
+        self,
+        submission_id: str,
+        report_idx: int,
+        item_idx: int,
+        approved: bool,
+    ) -> dict[str, Any] | None:
+        """Instructor approve/reject for a custom 'other' peer defect report with screenshot proof."""
+        with self._lock:
+            rec = self.submissions.get(submission_id)
+            if not rec:
+                return None
+            reports = list(rec.get("peer_defect_reports", []))
+            if not (0 <= report_idx < len(reports)):
+                return None
+            report = dict(reports[report_idx])
+            results = list(report.get("results", []))
+            if not (0 <= item_idx < len(results)):
+                return None
+            item = dict(results[item_idx])
+            item["verified_fault"] = bool(approved)
+            item["pending_review"] = False
+            item["review_status"] = "approved" if approved else "rejected"
+            item["reason"] = (
+                "Approved by instructor after verifying error screenshot."
+                if approved
+                else "Rejected by instructor during screenshot review."
+            )
+            results[item_idx] = item
+            report["results"] = results
+            report["verified_faults_found"] = sum(1 for r in results if r.get("verified_fault"))
+            report["pending_review_count"] = sum(1 for r in results if r.get("pending_review"))
+            reports[report_idx] = report
+            rec["peer_defect_reports"] = reports
+            rec["peer_faults_found"] = sum(int(r.get("verified_faults_found", 0)) for r in reports)
             self._persist_submission_pg(rec)
             self._save_json()
             return dict(rec)

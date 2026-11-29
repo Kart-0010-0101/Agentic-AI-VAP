@@ -40,7 +40,7 @@ class EvaluationQueueRunner:
         *,
         vault_key: str | None = None,
         use_llm_judge: bool | None = None,
-        run_live_probe: bool = False,
+        run_live_probe: bool | None = None,
         allow_reference: bool = False,
         eval_fn: Any = None,
     ) -> None:
@@ -48,7 +48,7 @@ class EvaluationQueueRunner:
         self.vault_key = vault_key if vault_key is not None else os.environ.get("EVAL_SECRET_KEY", "")
         self.pool = GroqKeyPool()
         self.use_llm_judge = self.pool.has_keys() if use_llm_judge is None else use_llm_judge
-        self.run_live_probe = run_live_probe
+        self.run_live_probe = self.pool.has_keys() if run_live_probe is None else run_live_probe
         self.allow_reference = allow_reference
         self._eval_fn = eval_fn
 

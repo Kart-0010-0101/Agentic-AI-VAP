@@ -1,9 +1,8 @@
-"""Generate modern single-font (EB Garamond) digital landscape A4 PDF certificates."""
+"""Generate luxury single-font (EB Garamond) digital landscape A4 PDF certificates."""
 
 from __future__ import annotations
 
 import io
-import math
 from datetime import date
 from pathlib import Path
 
@@ -15,19 +14,20 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
-FONTS_DIR = Path(__file__).resolve().parent / "fonts"
+BASE_DIR = Path(__file__).resolve().parent
+FONTS_DIR = BASE_DIR / "fonts"
+ASSETS_DIR = BASE_DIR / "assets"
 _FONTS_REGISTERED = False
 
 FONT_REG = "EBGaramond-Regular"
 FONT_BOLD = "EBGaramond-Bold"
 FONT_ITALIC = "EBGaramond-Italic"
 
-WORKSHOP_TITLE_L1 = "Engineering Autonomous Agentic AI Systems"
-WORKSHOP_TITLE_L2 = "with Vector RAG Memory"
 WORKSHOP_DESC_INTRO = "for successfully participating in and completing the"
-WORKSHOP_DESC_PROGRAM = "5-Day Value Added Program,"
-WORKSHOP_DESC_BODY_L1 = "demonstrating practical proficiency in autonomous control loops,"
-WORKSHOP_DESC_BODY_L2 = "fault-tolerant tools, and semantic memory."
+WORKSHOP_TITLE_L1 = "Engineering Autonomous Agentic AI Systems"
+WORKSHOP_DESC_PROGRAM = "5-Day Value Added Program"
+WORKSHOP_DESC_BODY_L1 = "demonstrating practical proficiency in autonomous control loops, fault-tolerant tools,"
+WORKSHOP_DESC_BODY_L2 = "and semantic memory."
 
 
 def _ensure_fonts() -> tuple[str, str, str]:
@@ -71,16 +71,16 @@ def _make_circular_avatar(photo_bytes: bytes | None, ring_hex: str, size: int = 
             photo_bytes = None
 
     if not photo_bytes:
-        bg = Image.new("RGBA", (size, size), (235, 241, 249, 255))
+        bg = Image.new("RGBA", (size, size), (229, 236, 244, 255))
         out.paste(bg, (0, 0), mask)
 
     draw = ImageDraw.Draw(out)
     r = int(ring_hex[1:3], 16)
     g = int(ring_hex[3:5], 16)
     b = int(ring_hex[5:7], 16)
-    draw.ellipse((4, 4, size - 4, size - 4), outline=(r, g, b, 255), width=8)
-    draw.ellipse((13, 13, size - 13, size - 13), outline=(252, 251, 247, 255), width=5)
-    draw.ellipse((pad, pad, size - pad, size - pad), outline=(13, 32, 64, 220), width=3)
+    draw.ellipse((4, 4, size - 4, size - 4), outline=(r, g, b, 255), width=7)
+    draw.ellipse((13, 13, size - 13, size - 13), outline=(252, 251, 247, 255), width=4)
+    draw.ellipse((pad, pad, size - pad, size - pad), outline=(14, 30, 56, 200), width=3)
 
     buf = io.BytesIO()
     out.save(buf, format="PNG")
@@ -90,220 +90,51 @@ def _make_circular_avatar(photo_bytes: bytes | None, ring_hex: str, size: int = 
 def _tier_palette(rank: int | None) -> dict[str, str]:
     if rank == 1:
         return {
-            "hero_bg": "#0C1E3C",
-            "hero_line": "#1B3663",
-            "accent": "#B8860B",
-            "accent_dark": "#855D06",
-            "accent_bright": "#F0CA6C",
-            "accent_soft": "#FCF6E3",
-            "alcove_bg": "#F7F2E4",
-            "alcove_border": "#DECFA9",
-            "heading": "CERTIFICATE OF EXCELLENCE",
-            "subtitle": "FIRST PLACE WINNER   ·   GOLD DISTINCTION",
-            "seal_label": "1ST PLACE",
-            "footer_badge": "GOLD DISTINCTION",
+            "bg_file": "cert_bg_gold.jpg",
+            "navy": "#0D1E3A",
+            "accent": "#C28B1E",
+            "accent_bright": "#F3CE74",
+            "accent_dark": "#8C610C",
+            "pill_bg": "#0D1E3A",
+            "subtitle": "OF EXCELLENCE",
+            "rank_tag": "FIRST PLACE WINNER  ·  GOLD DISTINCTION",
+            "sidebar_tag": "1ST PLACE · GOLD",
         }
     if rank == 2:
         return {
-            "hero_bg": "#0F223D",
-            "hero_line": "#223D63",
-            "accent": "#5A6B82",
-            "accent_dark": "#334155",
-            "accent_bright": "#CBD5E1",
-            "accent_soft": "#F1F5F9",
-            "alcove_bg": "#F1F4F8",
-            "alcove_border": "#CBD5E1",
-            "heading": "CERTIFICATE OF EXCELLENCE",
-            "subtitle": "SECOND PLACE WINNER   ·   SILVER HONOURS",
-            "seal_label": "2ND PLACE",
-            "footer_badge": "SILVER HONOURS",
+            "bg_file": "cert_bg_silver.jpg",
+            "navy": "#0F223B",
+            "accent": "#64748B",
+            "accent_bright": "#E2E8F0",
+            "accent_dark": "#475569",
+            "pill_bg": "#152842",
+            "subtitle": "OF EXCELLENCE",
+            "rank_tag": "SECOND PLACE WINNER  ·  SILVER HONOURS",
+            "sidebar_tag": "2ND PLACE · SILVER",
         }
     if rank == 3:
         return {
-            "hero_bg": "#141F36",
-            "hero_line": "#273759",
-            "accent": "#9E471C",
-            "accent_dark": "#733010",
-            "accent_bright": "#E9A984",
-            "accent_soft": "#FBF0E9",
-            "alcove_bg": "#F7EFE9",
-            "alcove_border": "#DEC4B3",
-            "heading": "CERTIFICATE OF EXCELLENCE",
-            "subtitle": "THIRD PLACE WINNER   ·   BRONZE HONOURS",
-            "seal_label": "3RD PLACE",
-            "footer_badge": "BRONZE HONOURS",
+            "bg_file": "cert_bg_bronze.jpg",
+            "navy": "#141D32",
+            "accent": "#B35B2B",
+            "accent_bright": "#EAB18A",
+            "accent_dark": "#853D17",
+            "pill_bg": "#1A2236",
+            "subtitle": "OF EXCELLENCE",
+            "rank_tag": "THIRD PLACE WINNER  ·  BRONZE HONOURS",
+            "sidebar_tag": "3RD PLACE · BRONZE",
         }
     return {
-        "hero_bg": "#0C1E3C",
-        "hero_line": "#1B3663",
-        "accent": "#B37A1E",
-        "accent_dark": "#85570F",
-        "accent_bright": "#E8C67D",
-        "accent_soft": "#FAF4E6",
-        "alcove_bg": "#F6F2E8",
-        "alcove_border": "#DDD2B8",
-        "heading": "CERTIFICATE OF ACHIEVEMENT",
-        "subtitle": "PARTICIPATION   ·   TECHNICAL EVALUATION",
-        "seal_label": "EVAL SCORE",
-        "footer_badge": "DIGITAL CREDENTIAL",
+        "bg_file": "cert_bg_participation.jpg",
+        "navy": "#0D1E3A",
+        "accent": "#B88424",
+        "accent_bright": "#EBC97D",
+        "accent_dark": "#8B6012",
+        "pill_bg": "#0D1E3A",
+        "subtitle": "OF COMPLETION",
+        "rank_tag": "",
+        "sidebar_tag": "AGENTIC AI · 2026",
     }
-
-
-def _draw_diamond(c: canvas.Canvas, x: float, y: float, r: float, fill_col) -> None:
-    p = c.beginPath()
-    p.moveTo(x, y + r)
-    p.lineTo(x + r, y)
-    p.lineTo(x, y - r)
-    p.lineTo(x - r, y)
-    p.close()
-    c.setFillColor(fill_col)
-    c.drawPath(p, fill=1, stroke=0)
-
-
-def _draw_five_star(c: canvas.Canvas, cx: float, cy: float, r_outer: float, r_inner: float, fill_col) -> None:
-    p = c.beginPath()
-    for i in range(10):
-        ang = math.radians(90 + i * 36)
-        rad = r_outer if i % 2 == 0 else r_inner
-        px = cx + rad * math.cos(ang)
-        py = cy + rad * math.sin(ang)
-        if i == 0:
-            p.moveTo(px, py)
-        else:
-            p.lineTo(px, py)
-    p.close()
-    c.setFillColor(fill_col)
-    c.drawPath(p, fill=1, stroke=0)
-
-
-def _draw_hero_constellation(c: canvas.Canvas, w: float, h: float, band_h: float, line_col, node_col) -> None:
-    """Draw subtle geometric vector-graph constellation lines on the right side of the dark hero header."""
-    y0 = h - band_h
-    nodes = [
-        (w - 290, y0 + 28),
-        (w - 230, y0 + 96),
-        (w - 175, y0 + 48),
-        (w - 118, y0 + 114),
-        (w - 64, y0 + 72),
-        (w - 28, y0 + 124),
-        (w - 78, y0 + 22),
-        (w - 150, y0 + 126),
-    ]
-    edges = [(0, 1), (0, 2), (1, 2), (1, 3), (2, 3), (2, 4), (2, 6), (3, 4), (3, 5), (3, 7), (4, 5), (4, 6), (1, 7)]
-    c.saveState()
-    clip = c.beginPath()
-    clip.rect(0, y0, w, band_h)
-    c.clipPath(clip, stroke=0, fill=0)
-    c.setStrokeColor(line_col)
-    c.setLineWidth(0.9)
-    for a, b in edges:
-        c.line(nodes[a][0], nodes[a][1], nodes[b][0], nodes[b][1])
-    # Subtle concentric radial arcs anchored top-right
-    c.setLineWidth(0.6)
-    for rad in (78, 132, 188):
-        c.circle(w - 38, h - 22, rad, fill=0, stroke=1)
-    for nx, ny in nodes:
-        c.setFillColor(line_col)
-        c.circle(nx, ny, 3.6, fill=1, stroke=0)
-        c.setFillColor(node_col)
-        c.circle(nx, ny, 1.8, fill=1, stroke=0)
-    c.restoreState()
-
-
-def _draw_score_seal(
-    c: canvas.Canvas,
-    cx: float,
-    cy: float,
-    score: int,
-    grade: str,
-    label: str,
-    navy,
-    accent,
-    accent_dark,
-    accent_soft,
-    f_reg: str,
-    f_bold: str,
-) -> None:
-    """Draw a large 32-point scalloped official rosette seal displaying Score & Grade."""
-    # Hanging dual V-cut ribbon tails behind bottom of seal
-    for sign in (-1, 1):
-        p = c.beginPath()
-        rx = cx + sign * 18
-        p.moveTo(rx - 15, cy - 36)
-        p.lineTo(rx + 15, cy - 36)
-        p.lineTo(rx + 15 + sign * 6, cy - 102)
-        p.lineTo(rx + sign * 3, cy - 89)
-        p.lineTo(rx - 15 + sign * 6, cy - 102)
-        p.close()
-        c.setFillColor(navy if sign < 0 else accent_dark)
-        c.setStrokeColor(accent)
-        c.setLineWidth(0.8)
-        c.drawPath(p, fill=1, stroke=1)
-
-    # Outer 32-point scalloped rosette
-    points = 32
-    r_outer = 74.0
-    r_inner = 68.0
-    rosette = c.beginPath()
-    for i in range(points * 2):
-        ang = math.radians(i * (360.0 / (points * 2)))
-        rad = r_outer if i % 2 == 0 else r_inner
-        px = cx + rad * math.cos(ang)
-        py = cy + rad * math.sin(ang)
-        if i == 0:
-            rosette.moveTo(px, py)
-        else:
-            rosette.lineTo(px, py)
-    rosette.close()
-    c.setFillColor(accent)
-    c.setStrokeColor(accent_dark)
-    c.setLineWidth(1.1)
-    c.drawPath(rosette, fill=1, stroke=1)
-
-    # Crisp ivory face + inner metallic double ring
-    c.setFillColor(colors.HexColor("#FCFBF7"))
-    c.setStrokeColor(accent_dark)
-    c.setLineWidth(1.2)
-    c.circle(cx, cy, 61.5, fill=1, stroke=1)
-
-    c.setFillColor(accent_soft)
-    c.setStrokeColor(accent)
-    c.setLineWidth(0.9)
-    c.circle(cx, cy, 56.0, fill=1, stroke=1)
-
-    # Top seal caption (e.g. "EVAL SCORE" or "1ST PLACE")
-    c.setFillColor(accent_dark)
-    c.setFont(f_bold, 9.5)
-    c.drawCentredString(cx, cy + 33.0, label)
-
-    # Large Score ("86/100" with refined two-weight baseline pairing)
-    score_main = f"{score}"
-    score_denom = "/100"
-    main_sz = 34.0 if score < 100 else 29.0
-    denom_sz = 14.0
-    w_main = c.stringWidth(score_main, f_bold, main_sz)
-    w_denom = c.stringWidth(score_denom, f_reg, denom_sz)
-    total_w = w_main + 2.0 + w_denom
-    start_x = cx - total_w / 2.0
-
-    c.setFillColor(navy)
-    c.setFont(f_bold, main_sz)
-    c.drawString(start_x, cy - 4.0, score_main)
-    c.setFillColor(colors.HexColor("#475569"))
-    c.setFont(f_reg, denom_sz)
-    c.drawString(start_x + w_main + 2.0, cy - 1.5, score_denom)
-
-    # Delicate horizontal divider with center diamond inside seal
-    c.setStrokeColor(accent)
-    c.setLineWidth(0.8)
-    c.line(cx - 34, cy - 15.0, cx - 5, cy - 15.0)
-    c.line(cx + 5, cy - 15.0, cx + 34, cy - 15.0)
-    _draw_diamond(c, cx, cy - 15.0, 2.4, accent_dark)
-
-    # Grade label at bottom of seal
-    c.setFillColor(accent_dark)
-    c.setFont(f_bold, 13.5)
-    c.drawCentredString(cx, cy - 34.0, f"GRADE {grade}")
 
 
 def _fit_font_size(c: canvas.Canvas, text: str, font_name: str, max_w: float, max_sz: float, min_sz: float) -> float:
@@ -311,6 +142,184 @@ def _fit_font_size(c: canvas.Canvas, text: str, font_name: str, max_w: float, ma
     while sz > min_sz and c.stringWidth(text, font_name, sz) > max_w:
         sz -= 0.5
     return sz
+
+
+def _draw_tracked_centred(
+    c: canvas.Canvas,
+    cx: float,
+    y: float,
+    text: str,
+    font_name: str,
+    font_size: float,
+    tracking: float,
+) -> float:
+    """Draw centered text with explicit letter spacing; returns total width."""
+    c.setFont(font_name, font_size)
+    widths = [c.stringWidth(ch, font_name, font_size) for ch in text]
+    total_w = sum(widths) + tracking * max(0, len(text) - 1)
+    x = cx - total_w / 2.0
+    for ch, cw in zip(text, widths):
+        c.drawString(x, y, ch)
+        x += cw + tracking
+    return total_w
+
+
+def _chamfer_path(c: canvas.Canvas, x: float, y: float, w: float, h: float, cut: float):
+    """Build a sleek hexagonal/chamfered horizontal pill path (pointed left & right tips)."""
+    p = c.beginPath()
+    mid_y = y + h / 2.0
+    p.moveTo(x + cut, y + h)
+    p.lineTo(x + w - cut, y + h)
+    p.lineTo(x + w, mid_y)
+    p.lineTo(x + w - cut, y)
+    p.lineTo(x + cut, y)
+    p.lineTo(x, mid_y)
+    p.close()
+    return p
+
+
+def _draw_calendar_icon(c: canvas.Canvas, x: float, y: float, size: float, col) -> None:
+    """Draw a tiny crisp vector calendar icon inside the 5-Day Value Added Program pill."""
+    c.saveState()
+    c.setStrokeColor(col)
+    c.setFillColor(col)
+    c.setLineWidth(1.0)
+    c.roundRect(x, y, size, size * 0.88, 1.5, fill=0, stroke=1)
+    # Header bar
+    c.line(x, y + size * 0.62, x + size, y + size * 0.62)
+    # Rings on top
+    c.line(x + size * 0.28, y + size * 0.82, x + size * 0.28, y + size * 1.05)
+    c.line(x + size * 0.72, y + size * 0.82, x + size * 0.72, y + size * 1.05)
+    # 2x3 mini calendar dots
+    for row in (0.22, 0.42):
+        for col_f in (0.25, 0.50, 0.75):
+            c.circle(x + size * col_f, y + size * row, 0.85, fill=1, stroke=0)
+    c.restoreState()
+
+
+def _draw_open_chevrons(
+    c: canvas.Canvas,
+    left_x: float,
+    right_x: float,
+    y_bot: float,
+    y_top: float,
+    accent,
+) -> None:
+    """Draw delicate open metallic `<` and `>` framing brackets around the course title."""
+    mid_y = (y_bot + y_top) / 2.0
+    tip = 16.0
+    c.saveState()
+    c.setStrokeColor(accent)
+    c.setLineWidth(1.1)
+    # Left bracket `<`
+    p_l = c.beginPath()
+    p_l.moveTo(left_x + tip + 10, y_top)
+    p_l.lineTo(left_x + tip, y_top)
+    p_l.lineTo(left_x, mid_y)
+    p_l.lineTo(left_x + tip, y_bot)
+    p_l.lineTo(left_x + tip + 10, y_bot)
+    c.drawPath(p_l, fill=0, stroke=1)
+    # Right bracket `>`
+    p_r = c.beginPath()
+    p_r.moveTo(right_x - tip - 10, y_top)
+    p_r.lineTo(right_x - tip, y_top)
+    p_r.lineTo(right_x, mid_y)
+    p_r.lineTo(right_x - tip, y_bot)
+    p_r.lineTo(right_x - tip - 10, y_bot)
+    c.drawPath(p_r, fill=0, stroke=1)
+    c.restoreState()
+
+
+def _draw_split_score_pill(
+    c: canvas.Canvas,
+    cx: float,
+    y_bot: float,
+    width: float,
+    height: float,
+    score: int,
+    grade: str,
+    navy,
+    accent,
+    accent_bright,
+    f_reg: str,
+    f_bold: str,
+) -> None:
+    """Draw the signature split chamfered metallic Score & Grade badge."""
+    x0 = cx - width / 2.0
+    cut = 16.0
+    split_x_top = x0 + width * 0.44
+    split_x_bot = x0 + width * 0.405
+
+    # Outer ivory chamfered plate
+    outer = _chamfer_path(c, x0, y_bot, width, height, cut)
+    c.setFillColor(colors.HexColor("#FCFBF7"))
+    c.setStrokeColor(accent)
+    c.setLineWidth(1.3)
+    c.drawPath(outer, fill=1, stroke=1)
+
+    # Right dark-navy diagonal-cut chamfered fill
+    pad = 2.6
+    p_dark = c.beginPath()
+    p_dark.moveTo(split_x_top, y_bot + height - pad)
+    p_dark.lineTo(x0 + width - cut - 1, y_bot + height - pad)
+    p_dark.lineTo(x0 + width - pad * 1.1, y_bot + height / 2.0)
+    p_dark.lineTo(x0 + width - cut - 1, y_bot + pad)
+    p_dark.lineTo(split_x_bot, y_bot + pad)
+    p_dark.close()
+    c.setFillColor(navy)
+    c.setStrokeColor(accent)
+    c.setLineWidth(0.6)
+    c.drawPath(p_dark, fill=1, stroke=1)
+
+    # Subtle vertical accent hairline inside left white half
+    c.setStrokeColor(colors.HexColor("#CBD5E1"))
+    c.setLineWidth(0.8)
+    c.line(split_x_bot - 14, y_bot + 10, split_x_bot - 14, y_bot + height - 10)
+
+    # Left half text: "Submission Score"
+    left_center = (x0 + cut + split_x_bot - 14) / 2.0
+    c.setFillColor(navy)
+    c.setFont(f_bold, 13.5)
+    c.drawCentredString(left_center, y_bot + height / 2.0 - 4.5, "Submission Score")
+
+    # Right dark half text: "99 /100  |  Grade A+"
+    right_center = (split_x_top + x0 + width - cut) / 2.0
+    score_str = f"{score}"
+    denom_str = "/100"
+    sep_str = "   ·   "
+    grade_str = f"Grade {grade}"
+
+    sz_num = 22.0 if score < 100 else 20.0
+    sz_den = 13.5
+    sz_grd = 14.5
+
+    w_num = c.stringWidth(score_str, f_bold, sz_num)
+    w_den = c.stringWidth(denom_str, f_reg, sz_den)
+    w_sep = c.stringWidth(sep_str, f_reg, sz_den)
+    w_grd = c.stringWidth(grade_str, f_bold, sz_grd)
+    tot_w = w_num + 1.5 + w_den + w_sep + w_grd
+
+    tx = right_center - tot_w / 2.0
+    base_y = y_bot + height / 2.0 - 5.5
+
+    c.setFillColor(accent_bright)
+    c.setFont(f_bold, sz_num)
+    c.drawString(tx, base_y - 1.5, score_str)
+    tx += w_num + 1.5
+
+    c.setFillColor(colors.HexColor("#E2E8F0"))
+    c.setFont(f_reg, sz_den)
+    c.drawString(tx, base_y + 1.0, denom_str)
+    tx += w_den
+
+    c.setFillColor(accent)
+    c.setFont(f_reg, sz_den)
+    c.drawString(tx, base_y + 1.0, sep_str)
+    tx += w_sep
+
+    c.setFillColor(accent_bright)
+    c.setFont(f_bold, sz_grd)
+    c.drawString(tx, base_y + 0.5, grade_str)
 
 
 def generate_certificate_pdf(
@@ -325,152 +334,79 @@ def generate_certificate_pdf(
     rank: int | None = None,
     issue_date: str | None = None,
 ) -> bytes:
-    """Render a modern digital landscape A4 PDF certificate (no signatures, score & grade in right seal)."""
-    del verification_id  # Digital certificate uses live repo/date metadata; no unbacked text ID
+    """Render a luxury single-font (EB Garamond) digital landscape A4 PDF certificate."""
+    del verification_id  # Digital certificate uses clean date & institution footer (no fake text ID)
     f_reg, f_bold, f_ital = _ensure_fonts()
     pal = _tier_palette(rank)
 
     w, h = landscape(A4)  # 841.89 x 595.27 pt
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=landscape(A4))
-    c.setTitle(f"{pal['heading']} - {name}")
+    c.setTitle(f"CERTIFICATE {pal['subtitle']} - {name}")
 
-    hero_bg = colors.HexColor(pal["hero_bg"])
-    hero_line = colors.HexColor(pal["hero_line"])
+    navy = colors.HexColor(pal["navy"])
     accent = colors.HexColor(pal["accent"])
-    accent_dark = colors.HexColor(pal["accent_dark"])
     accent_bright = colors.HexColor(pal["accent_bright"])
-    accent_soft = colors.HexColor(pal["accent_soft"])
-    alcove_bg = colors.HexColor(pal["alcove_bg"])
-    alcove_border = colors.HexColor(pal["alcove_border"])
+    accent_dark = colors.HexColor(pal["accent_dark"])
+    pill_bg = colors.HexColor(pal["pill_bg"])
     ink = colors.HexColor("#0B192C")
     slate = colors.HexColor("#334155")
     muted = colors.HexColor("#64748B")
-    ivory = colors.HexColor("#FCFBF7")
-    rule_col = colors.HexColor("#CBD5E1")
 
-    # 1. Full warm-ivory canvas
-    c.setFillColor(ivory)
-    c.rect(0, 0, w, h, fill=1, stroke=0)
+    # 1. Edge-to-edge luxury backdrop image
+    bg_path = ASSETS_DIR / pal["bg_file"]
+    if bg_path.is_file():
+        c.drawImage(ImageReader(str(bg_path)), 0, 0, width=w, height=h)
+    else:
+        c.setFillColor(colors.HexColor("#FCFBF7"))
+        c.rect(0, 0, w, h, fill=1, stroke=0)
 
-    # Left vertical architectural accent spine along full height
-    c.setFillColor(hero_bg)
-    c.rect(0, 0, 22, h, fill=1, stroke=0)
-    c.setFillColor(accent)
-    c.rect(22, 0, 4.5, h, fill=1, stroke=0)
+    # 2. Left Dark S-Wave Sidebar Text (below the glowing neural-circuit brain)
+    side_cx = 76.0
+    c.setFillColor(colors.HexColor("#F8FAFC"))
+    c.setFont(f_bold, 15.0)
+    _draw_tracked_centred(c, side_cx, 286, "VALUE", f_bold, 15.0, 2.2)
+    _draw_tracked_centred(c, side_cx, 267, "ADDED", f_bold, 15.0, 2.2)
+    _draw_tracked_centred(c, side_cx, 248, "PROGRAM", f_bold, 15.0, 1.8)
 
-    # 2. Full-bleed Midnight Navy Top Hero Band
-    hero_h = 148.0
-    hero_y = h - hero_h
-    c.setFillColor(hero_bg)
-    c.rect(0, hero_y, w, hero_h, fill=1, stroke=0)
-
-    # Subtle geometric constellation artwork in upper-right hero area
-    _draw_hero_constellation(c, w, h, hero_h, hero_line, accent_bright)
-
-    # Metallic horizontal accent seam under hero band
-    c.setFillColor(accent)
-    c.rect(0, hero_y - 4.5, w, 4.5, fill=1, stroke=0)
+    # Sleek metallic underline bar under VALUE ADDED PROGRAM
     c.setStrokeColor(accent_bright)
-    c.setLineWidth(0.7)
-    c.line(0, hero_y + 2.0, w, hero_y + 2.0)
+    c.setLineWidth(1.5)
+    c.line(side_cx - 34, 234, side_cx + 34, 234)
 
-    # Left-aligned Hero Typography
-    left_x = 58.0
+    # Subtle tier/year tag in sidebar
     c.setFillColor(accent_bright)
-    c.setFont(f_bold, 11.2)
-    c.drawString(left_x, h - 44, "ACHARYA INSTITUTE OF TECHNOLOGY, BENGALURU   ·   DEPARTMENT OF ECE")
+    _draw_tracked_centred(c, side_cx, 216, pal["sidebar_tag"], f_bold, 8.2, 1.0)
 
-    c.setFillColor(colors.HexColor("#FFFDF8"))
-    c.setFont(f_bold, 34.0)
-    c.drawString(left_x, h - 92, pal["heading"])
+    # 3. Top Header centered cleanly between the two laurel wreaths
+    cx = w * 0.60  # 505.13 pt — exact midpoint between left and right laurel wreaths!
 
-    # Tier Subtitle with subtle vector stars for Top-3 winners
-    sub_y = h - 122
-    sub_x = left_x
-    if rank in (1, 2, 3):
-        _draw_five_star(c, sub_x + 5, sub_y + 3.8, 5.2, 2.2, accent_bright)
-        sub_x += 17
-    c.setFillColor(accent_bright)
-    c.setFont(f_bold, 11.8)
-    c.drawString(sub_x, sub_y, pal["subtitle"])
-    if rank in (1, 2, 3):
-        end_x = sub_x + c.stringWidth(pal["subtitle"], f_bold, 11.8) + 12
-        _draw_five_star(c, end_x, sub_y + 3.8, 5.2, 2.2, accent_bright)
+    c.setFillColor(navy)
+    _draw_tracked_centred(c, cx, h - 98, "CERTIFICATE", f_bold, 38.0, 3.6)
 
-    # Subtle bottom outer hairline border on the ivory body
-    c.setStrokeColor(alcove_border)
-    c.setLineWidth(0.9)
-    c.line(26.5, 18, w - 18, 18)
-    c.line(w - 18, 18, w - 18, hero_y - 4.5)
-
-    # 3. Dedicated Right Prestige Alcove for Official Score & Grade Seal
-    alcove_x = 590.0
-    alcove_w = 216.0
-    alcove_y = 38.0
-    alcove_h = hero_y - 62.0  # spans gracefully from footer up to below hero band
-    alcove_cx = alcove_x + alcove_w / 2.0
-
-    c.setFillColor(alcove_bg)
-    c.setStrokeColor(alcove_border)
+    # Subtitle with flanking metallic hairlines ("─── OF COMPLETION ───")
+    sub_y = h - 125
+    c.setFillColor(navy)
+    sub_w = _draw_tracked_centred(c, cx, sub_y, pal["subtitle"], f_bold, 14.5, 3.0)
+    c.setStrokeColor(accent)
     c.setLineWidth(1.0)
-    c.roundRect(alcove_x, alcove_y, alcove_w, alcove_h, 10, fill=1, stroke=1)
+    c.line(cx - sub_w / 2.0 - 52, sub_y + 4.5, cx - sub_w / 2.0 - 14, sub_y + 4.5)
+    c.line(cx + sub_w / 2.0 + 14, sub_y + 4.5, cx + sub_w / 2.0 + 52, sub_y + 4.5)
 
-    # Inner hairline inset inside right alcove
-    c.setStrokeColor(colors.HexColor("#FFFFFF"))
-    c.setLineWidth(0.8)
-    c.roundRect(alcove_x + 5, alcove_y + 5, alcove_w - 10, alcove_h - 10, 7, fill=0, stroke=1)
+    # For Top-3 Winners: crisp metallic distinction line right beneath subtitle
+    if pal["rank_tag"]:
+        c.setFillColor(accent_dark)
+        _draw_tracked_centred(c, cx, h - 146, pal["rank_tag"], f_bold, 10.2, 1.4)
 
-    # Top heading inside right alcove
-    top_alc_y = alcove_y + alcove_h - 30
-    c.setFillColor(accent_dark)
-    c.setFont(f_bold, 9.8)
-    c.drawCentredString(alcove_cx, top_alc_y, "AUTOMATED EVALUATION")
-
-    c.setStrokeColor(alcove_border)
-    c.setLineWidth(0.75)
-    c.line(alcove_cx - 64, top_alc_y - 10, alcove_cx - 8, top_alc_y - 10)
-    c.line(alcove_cx + 8, top_alc_y - 10, alcove_cx + 64, top_alc_y - 10)
-    _draw_diamond(c, alcove_cx, top_alc_y - 10, 2.8, accent)
-
-    # Grand Scalloped Score & Grade Rosette Seal centered in right alcove
-    seal_cy = alcove_y + alcove_h * 0.565
-    _draw_score_seal(
-        c,
-        cx=alcove_cx,
-        cy=seal_cy,
-        score=score,
-        grade=grade,
-        label=pal["seal_label"],
-        navy=hero_bg,
-        accent=accent,
-        accent_dark=accent_dark,
-        accent_soft=accent_soft,
-        f_reg=f_reg,
-        f_bold=f_bold,
-    )
-
-    # Bottom tier/credential caption inside right alcove
-    c.setStrokeColor(alcove_border)
-    c.setLineWidth(0.75)
-    c.line(alcove_cx - 68, alcove_y + 58, alcove_cx + 68, alcove_y + 58)
-    c.setFillColor(hero_bg)
-    c.setFont(f_bold, 10.2)
-    c.drawCentredString(alcove_cx, alcove_y + 40, pal["footer_badge"])
-    c.setFillColor(muted)
-    c.setFont(f_ital, 9.8)
-    c.drawCentredString(alcove_cx, alcove_y + 24, "Agentic AI VAP  ·  Bengaluru")
-
-    # 4. Left Main Editorial Column (Student Portrait + Identity + Program Description + Date)
-    # 4a. Circular Portrait paired beside Student Name
+    # 4. Recipient Row: Circular Portrait | Vertical Hairline | Name + USN + College
     avatar_r = 49.0
-    avatar_cx = left_x + avatar_r
-    avatar_cy = hero_y - 84.0
+    avatar_cx = 260.0
+    avatar_cy = h - 222.0
 
-    # Subtle concentric accent halo around portrait
+    # Outer fine accent halo around portrait
     c.setStrokeColor(accent)
     c.setLineWidth(0.8)
-    c.circle(avatar_cx, avatar_cy, avatar_r + 5.5, fill=0, stroke=1)
+    c.circle(avatar_cx, avatar_cy, avatar_r + 5.0, fill=0, stroke=1)
 
     initials = "".join(p[0].upper() for p in name.split()[:2]) or "ST"
     avatar_png = _make_circular_avatar(photo_bytes, pal["accent"])
@@ -483,80 +419,127 @@ def generate_certificate_pdf(
         mask="auto",
     )
     if not photo_bytes:
-        c.setFillColor(hero_bg)
+        c.setFillColor(navy)
         c.setFont(f_bold, 30.0)
         c.drawCentredString(avatar_cx, avatar_cy - 10, initials)
 
-    # Recipient Identity beside portrait
-    id_x = left_x + avatar_r * 2.0 + 26.0
-    max_id_w = alcove_x - id_x - 24.0
+    # Vertical hairline divider right of portrait (exact reference echo)
+    div_x = 326.0
+    c.setStrokeColor(colors.HexColor("#94A3B8"))
+    c.setLineWidth(0.9)
+    c.line(div_x, avatar_cy - 44, div_x, avatar_cy + 44)
 
-    c.setFillColor(accent_dark)
-    c.setFont(f_ital, 13.5)
+    # Recipient Identity Block
+    id_x = 344.0
+    max_id_w = 420.0
+
+    c.setFillColor(slate)
+    c.setFont(f_ital, 14.2)
     c.drawString(id_x, avatar_cy + 27, "This certificate is proudly presented to")
 
-    name_sz = _fit_font_size(c, name, f_bold, max_id_w, 33.0, 21.0)
+    name_sz = _fit_font_size(c, name, f_bold, max_id_w, 35.0, 22.0)
     c.setFillColor(ink)
     c.setFont(f_bold, name_sz)
-    c.drawString(id_x, avatar_cy - 9, name)
+    c.drawString(id_x, avatar_cy - 11, name)
 
-    # Tapered metallic accent rule under name
-    c.setStrokeColor(accent)
-    c.setLineWidth(1.3)
-    c.line(id_x, avatar_cy - 20, id_x + min(max_id_w, 335.0), avatar_cy - 20)
+    # Clean horizontal rule beneath student name
+    c.setStrokeColor(colors.HexColor("#94A3B8"))
+    c.setLineWidth(0.85)
+    c.line(id_x, avatar_cy - 22, id_x + max_id_w, avatar_cy - 22)
 
     usn_line = f"USN: {usn}   ·   {college}"
-    usn_sz = _fit_font_size(c, usn_line, f_reg, max_id_w, 12.8, 10.2)
+    usn_sz = _fit_font_size(c, usn_line, f_reg, max_id_w, 13.0, 10.5)
     c.setFillColor(slate)
     c.setFont(f_reg, usn_sz)
-    c.drawString(id_x, avatar_cy - 39, usn_line)
+    c.drawString(id_x, avatar_cy - 41, usn_line)
 
-    # 4b. Exact Approved Program Description Block (clean left-aligned editorial hierarchy)
-    desc_top = hero_y - 178.0
+    # 5. Program Citation Block (exact approved wording with open gold chevrons & highlighted "Vector RAG")
     c.setFillColor(slate)
-    c.setFont(f_reg, 13.5)
-    c.drawString(left_x, desc_top, WORKSHOP_DESC_INTRO)
+    c.setFont(f_ital, 13.8)
+    c.drawCentredString(cx, h - 302, WORKSHOP_DESC_INTRO)
 
-    c.setFillColor(hero_bg)
-    c.setFont(f_bold, 21.0)
-    c.drawString(left_x, desc_top - 30, WORKSHOP_TITLE_L1)
-    c.drawString(left_x, desc_top - 56, WORKSHOP_TITLE_L2)
+    # Open metallic chevrons flanking the 2-line course title
+    _draw_open_chevrons(c, left_x=220.0, right_x=790.0, y_bot=h - 376, y_top=h - 314, accent=accent)
 
-    # Accent vertical bar alongside the program subtitle & outcomes
+    # Line 1 of course title
+    c.setFillColor(ink)
+    c.setFont(f_bold, 21.5)
+    c.drawCentredString(cx, h - 337, WORKSHOP_TITLE_L1)
+
+    # Line 2: "with Vector RAG Memory" with "Vector RAG" highlighted in metallic accent!
+    p1, p2, p3 = "with ", "Vector RAG", " Memory"
+    t2_sz = 21.5
+    w1 = c.stringWidth(p1, f_bold, t2_sz)
+    w2 = c.stringWidth(p2, f_bold, t2_sz)
+    w3 = c.stringWidth(p3, f_bold, t2_sz)
+    t2_x = cx - (w1 + w2 + w3) / 2.0
+    t2_y = h - 365
+    c.setFont(f_bold, t2_sz)
+    c.setFillColor(ink)
+    c.drawString(t2_x, t2_y, p1)
     c.setFillColor(accent)
-    c.rect(left_x, desc_top - 129, 3.0, 56.0, fill=1, stroke=0)
+    c.drawString(t2_x + w1, t2_y, p2)
+    c.setFillColor(ink)
+    c.drawString(t2_x + w1 + w2, t2_y, p3)
 
-    c.setFillColor(accent_dark)
-    c.setFont(f_bold, 14.5)
-    c.drawString(left_x + 14, desc_top - 86, WORKSHOP_DESC_PROGRAM)
+    # Dark chamfered pill with metallic trim + calendar icon: "5-Day Value Added Program"
+    pill_w = 326.0
+    pill_h = 28.0
+    pill_y = h - 414.0
+    pill_x = cx - pill_w / 2.0
+    outer_pill = _chamfer_path(c, pill_x - 2.5, pill_y - 2.0, pill_w + 5.0, pill_h + 4.0, 14.0)
+    c.setFillColor(colors.HexColor("#FCFBF7"))
+    c.setStrokeColor(accent)
+    c.setLineWidth(1.0)
+    c.drawPath(outer_pill, fill=1, stroke=1)
 
+    inner_pill = _chamfer_path(c, pill_x, pill_y, pill_w, pill_h, 12.5)
+    c.setFillColor(pill_bg)
+    c.setStrokeColor(accent_bright)
+    c.setLineWidth(0.6)
+    c.drawPath(inner_pill, fill=1, stroke=1)
+
+    prog_sz = 13.5
+    prog_w = c.stringWidth(WORKSHOP_DESC_PROGRAM, f_bold, prog_sz)
+    icon_sz = 12.5
+    icon_gap = 8.5
+    grp_x = cx - (icon_sz + icon_gap + prog_w) / 2.0
+    _draw_calendar_icon(c, grp_x, pill_y + 7.5, icon_sz, accent_bright)
+    c.setFillColor(colors.HexColor("#FFFFFF"))
+    c.setFont(f_bold, prog_sz)
+    c.drawString(grp_x + icon_sz + icon_gap, pill_y + 9.2, WORKSHOP_DESC_PROGRAM)
+
+    # Outcomes 2-line italic caption
     c.setFillColor(slate)
-    c.setFont(f_ital, 12.8)
-    c.drawString(left_x + 14, desc_top - 108, WORKSHOP_DESC_BODY_L1)
-    c.drawString(left_x + 14, desc_top - 126, WORKSHOP_DESC_BODY_L2)
+    c.setFont(f_ital, 12.6)
+    c.drawCentredString(cx, h - 438, WORKSHOP_DESC_BODY_L1)
+    c.drawCentredString(cx, h - 455, WORKSHOP_DESC_BODY_L2)
 
-    # 4c. Clean Digital Footer (Date & Host only — zero signature lines, zero fake Verification ID)
-    footer_rule_y = 104.0
-    c.setStrokeColor(rule_col)
-    c.setLineWidth(0.9)
-    c.line(left_x, footer_rule_y, alcove_x - 28, footer_rule_y)
-    _draw_diamond(c, left_x + 4, footer_rule_y, 2.8, accent)
+    # 6. Signature Split Chamfered Submission Score & Grade Pill
+    _draw_split_score_pill(
+        c,
+        cx=cx,
+        y_bot=74.0,
+        width=418.0,
+        height=44.0,
+        score=score,
+        grade=grade,
+        navy=navy,
+        accent=accent,
+        accent_bright=accent_bright,
+        f_reg=f_reg,
+        f_bold=f_bold,
+    )
 
+    # 7. Clean Digital Footer (Date & Department only — zero signature lines, zero fake ID)
     dt_str = issue_date or date.today().strftime("%B %d, %Y")
     c.setFillColor(muted)
-    c.setFont(f_bold, 8.8)
-    c.drawString(left_x, 82, "DATE OF COMPLETION")
-    c.setFillColor(hero_bg)
-    c.setFont(f_bold, 14.5)
-    c.drawString(left_x, 62, dt_str)
-
-    host_x = left_x + 205
-    c.setFillColor(muted)
-    c.setFont(f_bold, 8.8)
-    c.drawString(host_x, 82, "ORGANIZED BY")
-    c.setFillColor(slate)
-    c.setFont(f_reg, 12.5)
-    c.drawString(host_x, 62, "Dept. of ECE, Acharya Institute of Technology")
+    c.setFont(f_reg, 10.5)
+    c.drawCentredString(
+        cx,
+        44.0,
+        f"Issued on {dt_str}   ·   Department of ECE, Acharya Institute of Technology, Bengaluru",
+    )
 
     c.showPage()
     c.save()

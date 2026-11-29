@@ -47,7 +47,7 @@ NAME_RE = re.compile(r"^[A-Za-z][A-Za-z .\-]{1,79}$")
 USN_RE = re.compile(r"^[A-Za-z0-9]{4,20}$")
 COLLEGE_RE = re.compile(r"^[A-Za-z0-9 ,.\-]{3,100}$")
 FEEDBACK_TEXT_RE = re.compile(r"^[A-Za-z0-9 ,.\-!?\r\n]{0,600}$")
-GITHUB_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?/?$")
+GITHUB_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git|/tree/[A-Za-z0-9_.\-/]+)?/?$")
 TOOL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,39}$")
 
 

@@ -55,6 +55,21 @@
       overflow: hidden; background: #e5ecf4; display: flex; align-items: center; justify-content: center;
     }
     .cert-circle-inner img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+    .crop-stage-wrap.locked { opacity: 0.55; pointer-events: none; }
+    .crop-confirm-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }
+    .btn-confirm-crop {
+      padding: 8px 16px; border: none; border-radius: 7px; background: #15803d; color: #fff;
+      font-size: 13px; font-weight: 700; cursor: pointer; transition: background 0.15s ease;
+    }
+    .btn-confirm-crop:hover { background: #166534; }
+    .btn-edit-crop {
+      padding: 8px 14px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #1e3a8a;
+      font-size: 13px; font-weight: 700; cursor: pointer; display: none;
+    }
+    .crop-status-badge {
+      display: none; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+      background: #dcfce7; color: #15803d;
+    }
     .btn-submit {
       width: 100%; margin-top: 16px; min-height: 48px; border: none; border-radius: 9px;
       background: #1e3a8a; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
@@ -154,7 +169,7 @@
             </div>
           </div>
           <div class="cropper-panel" id="cropper-panel">
-            <div class="crop-stage-wrap">
+            <div class="crop-stage-wrap" id="crop-stage-wrap">
               <canvas id="crop-canvas" class="crop-canvas" width="220" height="220"></canvas>
               <div class="crop-controls">
                 <span>Zoom</span>
@@ -171,6 +186,11 @@
                 </div>
               </div>
               <div class="hint" style="margin:0;text-align:center;">Exact circular framing used on your PDF certificate.</div>
+              <span class="crop-status-badge" id="crop-status">&#10003; Photo Crop Confirmed</span>
+              <div class="crop-confirm-row">
+                <button type="button" class="btn-confirm-crop" id="crop-confirm">Confirm Photo Crop</button>
+                <button type="button" class="btn-edit-crop" id="crop-edit">Adjust Crop</button>
+              </div>
             </div>
           </div>
         </div>
@@ -278,10 +298,11 @@
     const NAME_RE = /^[A-Za-z][A-Za-z .\-]{1,79}$/;
     const USN_RE = /^[A-Za-z0-9]{4,20}$/;
     const COLLEGE_RE = /^[A-Za-z0-9 ,.\-]{3,100}$/;
-    const GITHUB_RE = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?\/?$/;
+    const GITHUB_RE = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git|\/tree\/[A-Za-z0-9_.\-\/]+)?\/?$/;
     const DESC_RE = /^[A-Za-z0-9 ,.\-!?\r\n]{0,600}$/;
 
     let photoBase64 = "";
+    let photoConfirmed = false;
     let pollTimer = null;
     let submitting = false;
 
@@ -294,11 +315,25 @@
 
     // Interactive circular photo cropper (mouse + touch pan, zoom slider + wheel, 512x512 circular PNG export)
     const cropPanel = document.getElementById("cropper-panel");
+    const cropStageWrap = document.getElementById("crop-stage-wrap");
     const cropCanvas = document.getElementById("crop-canvas");
     const cropCtx = cropCanvas.getContext("2d");
     const cropZoomEl = document.getElementById("crop-zoom");
     const cropResetBtn = document.getElementById("crop-reset");
+    const cropConfirmBtn = document.getElementById("crop-confirm");
+    const cropEditBtn = document.getElementById("crop-edit");
+    const cropStatusBadge = document.getElementById("crop-status");
     const certCirclePreview = document.getElementById("cert-circle-preview");
+
+    function setCropConfirmed(confirmed) {
+      photoConfirmed = confirmed;
+      cropStageWrap.classList.toggle("locked", confirmed);
+      cropZoomEl.disabled = confirmed;
+      cropResetBtn.disabled = confirmed;
+      cropConfirmBtn.style.display = confirmed ? "none" : "inline-block";
+      cropEditBtn.style.display = confirmed ? "inline-block" : "none";
+      cropStatusBadge.style.display = confirmed ? "inline-block" : "none";
+    }
 
     const STAGE_SIZE = 220;
     const CIRCLE_R = 94;
@@ -380,14 +415,14 @@
     }
 
     cropCanvas.addEventListener("pointerdown", (ev) => {
-      if (!cropImg) return;
+      if (!cropImg || photoConfirmed) return;
       cropState.dragging = true;
       cropState.px = ev.clientX;
       cropState.py = ev.clientY;
       cropCanvas.setPointerCapture(ev.pointerId);
     });
     cropCanvas.addEventListener("pointermove", (ev) => {
-      if (!cropState.dragging || !cropImg) return;
+      if (!cropState.dragging || !cropImg || photoConfirmed) return;
       cropState.ox += ev.clientX - cropState.px;
       cropState.oy += ev.clientY - cropState.py;
       cropState.px = ev.clientX;
@@ -398,7 +433,7 @@
     cropCanvas.addEventListener("pointerup", endDrag);
     cropCanvas.addEventListener("pointercancel", endDrag);
     cropCanvas.addEventListener("wheel", (ev) => {
-      if (!cropImg) return;
+      if (!cropImg || photoConfirmed) return;
       ev.preventDefault();
       const next = Math.max(1, Math.min(3, cropState.zoom - ev.deltaY * 0.0015));
       cropState.zoom = Number(next.toFixed(2));
@@ -411,15 +446,26 @@
       renderCropper();
     });
     cropResetBtn.addEventListener("click", () => {
+      if (photoConfirmed) return;
       cropState.zoom = 1;
       cropState.ox = 0;
       cropState.oy = 0;
       cropZoomEl.value = "1";
       renderCropper();
     });
+    cropConfirmBtn.addEventListener("click", () => {
+      if (!cropImg) return;
+      renderCropper();
+      setCropConfirmed(true);
+      showErr("upload-err", "");
+    });
+    cropEditBtn.addEventListener("click", () => {
+      setCropConfirmed(false);
+    });
 
     document.getElementById("f-photo").addEventListener("change", (ev) => {
       const file = ev.target.files[0];
+      setCropConfirmed(false);
       if (!file) {
         photoBase64 = "";
         cropImg = null;
@@ -484,8 +530,9 @@
       if (!NAME_RE.test(name)) return showErr("upload-err", "Name must use letters, spaces, dots, or hyphens only (no special characters).");
       if (!USN_RE.test(usn)) return showErr("upload-err", "USN must be 4-20 alphanumeric characters only (no special characters).");
       if (!COLLEGE_RE.test(college)) return showErr("upload-err", "College name cannot contain special characters.");
-      if (!GITHUB_RE.test(repo_url)) return showErr("upload-err", "Repository URL must match https://github.com/<username>/<repo>");
+      if (!GITHUB_RE.test(repo_url)) return showErr("upload-err", "Repository URL must match https://github.com/<username>/<repo> (or .../tree/<branch>)");
       if (!photoBase64) return showErr("upload-err", "Please upload your portrait photo (JPG/PNG).");
+      if (!photoConfirmed) return showErr("upload-err", "Please click 'Confirm Photo Crop' to fix your circular portrait before uploading.");
 
       // Freeze button immediately on first click with dimmed colors & loading animation
       setUploadLocked(true, "Uploading & Checking Repository...");

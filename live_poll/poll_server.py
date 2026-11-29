@@ -228,6 +228,54 @@ class PollStore:
         return True, "OK", self.snapshot()
 
 
+def _build_clone_cmd(repo_url: str, usn: str) -> str:
+    """Return a clean git clone command for a student submission (supports /tree/<branch>)."""
+    clean = str(repo_url).strip().rstrip("/")
+    m = re.match(r"^(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/tree/([A-Za-z0-9_.\-/]+)$", clean)
+    safe_usn = re.sub(r"[^A-Za-z0-9_-]", "_", str(usn).strip().upper() or "STUDENT")
+    if m:
+        return f'git clone --depth 1 --branch "{m.group(2)}" "{m.group(1)}.git" "./submissions/{safe_usn}"'
+    return f'git clone --depth 1 "{clean}" "./submissions/{safe_usn}"'
+
+
+def _build_batch_clone_ps1(board: list[dict[str, Any]]) -> str:
+    """Generate a ready-to-run Windows PowerShell script to clone all submitted repos and grade locally."""
+    lines = [
+        "# ======================================================================",
+        "# Agentic AI VAP — End-of-Day-4 Local Batch Clone & Auto-Evaluator Script",
+        "# Run this inside your unlocked auto-evaluator folder in PowerShell.",
+        "# Zero manual edits required: clones every submitted repo into ./submissions/<USN>",
+        "# and grades the entire cohort locally into ./reports/leaderboard.csv",
+        "# ======================================================================",
+        "$ErrorActionPreference = 'Continue'",
+        'New-Item -ItemType Directory -Force -Path "./submissions", "./reports" | Out-Null',
+        "",
+        "# Vault key for the 15 hidden encrypted RAG edge cases:",
+        'if (-not $env:EVAL_SECRET_KEY) { $env:EVAL_SECRET_KEY = "Acharya-Eval-Vault-2026" }',
+        "",
+        f'Write-Host "Cloning {len(board)} submitted repositories into ./submissions/ ..." -ForegroundColor Cyan',
+        "",
+    ]
+    total = len(board)
+    for idx, r in enumerate(board, start=1):
+        safe_usn = re.sub(r"[^A-Za-z0-9_-]", "_", str(r.get("usn", f"SUB_{idx}")).strip().upper())
+        name = str(r.get("name", "")).replace('"', "")
+        cmd = _build_clone_cmd(str(r.get("repo_url", "")), safe_usn)
+        lines.extend([
+            f'Write-Host "[{idx}/{total}] {safe_usn} ({name})" -ForegroundColor Yellow',
+            f'if (Test-Path "./submissions/{safe_usn}") {{ Remove-Item -Recurse -Force "./submissions/{safe_usn}" }}',
+            cmd,
+            "",
+        ])
+    lines.extend([
+        'Write-Host "`nAll repositories cloned. Starting local hybrid batch evaluation..." -ForegroundColor Green',
+        'uv run python -m evaluator.cli batch ./submissions --out ./reports/leaderboard.csv',
+        'Write-Host "`nDone! Open ./reports/leaderboard.csv and per-student JSON/MD reports in ./reports/" -ForegroundColor Green',
+        "",
+    ])
+    return "\n".join(lines)
+
+
 def _student_view(rec: dict[str, Any], q_info: dict[str, Any], certs_released: bool) -> dict[str, Any]:
     """Return student-safe submission view (hides hidden edge-case details & instructor failure_logs)."""
     return {
@@ -524,6 +572,8 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                     "submission_id": r["submission_id"],
                     "name": r["name"],
                     "usn": r["usn"],
+                    "repo_url": r["repo_url"],
+                    "clone_cmd": _build_clone_cmd(r["repo_url"], r["usn"]),
                     "total_score": r["total_score"],
                     "grade": r["grade"],
                     "status": r["status"],
@@ -531,13 +581,23 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                 }
                 for r in board
             ]
-            self._send_json(200, {"submissions": items})
+            self._send_json(200, {"submissions": items, "clone_script_ps1": _build_batch_clone_ps1(board)})
+        elif route == "/api/logs/clone-script.ps1":
+            board = self.submissions_store.list_leaderboard()
+            ps1_bytes = _build_batch_clone_ps1(board).encode("utf-8")
+            self._send_bytes(
+                200,
+                "text/plain; charset=utf-8",
+                ps1_bytes,
+                {"Content-Disposition": 'attachment; filename="clone_and_grade_all.ps1"'},
+            )
         elif route.startswith("/api/logs/"):
             sid = route.split("/api/logs/", 1)[1].strip()
             rec = self.submissions_store.get_submission(sid)
             if not rec:
                 self._send_json(404, {"error": "Submission logs not found."})
                 return
+            rec["clone_cmd"] = _build_clone_cmd(rec.get("repo_url", ""), rec.get("usn", ""))
             self._send_json(200, rec)
         elif route == "/api/backup":
             backup_bytes = json.dumps(self.submissions_store.export_backup(), indent=2).encode("utf-8")

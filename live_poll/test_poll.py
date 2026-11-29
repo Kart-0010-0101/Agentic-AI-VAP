@@ -303,6 +303,11 @@ def test_upload_validation_grading_certificates_feedback_logs_and_defects(tmp_pa
         st, _, raw_log = _req(base + f"/api/logs/{sid2}", auth=ADMIN)
         log_data = json.loads(raw_log)
         assert any(row["check"] == "originality_gate" for row in log_data["failure_logs"])
+        assert "git clone" in log_data.get("clone_cmd", "")
+
+        _expect_http(401, base + "/api/logs/clone-script.ps1", auth=STUDENT)
+        st, _, ps1_bytes = _req(base + "/api/logs/clone-script.ps1", auth=ADMIN)
+        assert st == 200 and b"1AY23EC014" in ps1_bytes and b"1AY23EC099" in ps1_bytes and b"evaluator.cli batch" in ps1_bytes
 
         st, ct, csv_bytes = _req(base + "/api/scores.csv", auth=ADMIN)
         assert st == 200 and "text/csv" in ct and b"1AY23EC014" in csv_bytes

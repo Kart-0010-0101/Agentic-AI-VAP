@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Submit Project &amp; Certificate — Agentic AI VAP</title>
+  <link rel="stylesheet" href="/style.css" />
+  <style>
+    .portal-wrap { max-width: 780px; margin: 0 auto; padding: 28px 20px 56px; }
+    .nav-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; align-items: center; justify-content: space-between; }
+    .nav-links { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav-pill { padding: 7px 14px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--ink); text-decoration: none; background: #fff; }
+    .nav-pill.active { background: #1e3a8a; border-color: #1e3a8a; color: #fff; }
+    .tabs { display: flex; gap: 8px; border-bottom: 1.5px solid var(--border); margin-bottom: 20px; }
+    .tab-btn { padding: 10px 18px; border: none; background: transparent; font-size: 14px; font-weight: 700; color: var(--muted); cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -1.5px; }
+    .tab-btn.active { color: #1e3a8a; border-bottom-color: var(--accent); }
+    .card { border: 1px solid var(--border-strong); border-radius: 12px; padding: 22px; background: #fff; margin-bottom: 18px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+    label { display: block; font-size: 13px; font-weight: 700; color: var(--ink); margin-bottom: 5px; }
+    input[type="text"], input[type="url"], select, textarea {
+      width: 100%; padding: 11px 12px; border: 1.5px solid var(--border-strong); border-radius: 8px;
+      font-size: 14px; font-family: inherit; color: var(--ink); background: #fff;
+    }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: #1e3a8a; }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .err-msg { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px 12px; font-size: 13px; font-weight: 600; margin-top: 12px; display: none; }
+    .ok-msg { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 10px 12px; font-size: 13px; font-weight: 600; margin-top: 12px; display: none; }
+    .photo-row { display: flex; align-items: center; gap: 16px; margin-top: 8px; }
+    .avatar-prev { width: 72px; height: 72px; border-radius: 50%; border: 2px solid #1e3a8a; object-fit: cover; background: #eff6ff; flex-shrink: 0; }
+    .btn-submit {
+      width: 100%; margin-top: 16px; min-height: 48px; border: none; border-radius: 9px;
+      background: #1e3a8a; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+      transition: opacity 0.2s ease, background 0.2s ease;
+    }
+    .btn-submit:hover:not(:disabled) { background: #172554; }
+    .btn-submit.uploading, .btn-submit:disabled {
+      background: #64748b; color: #e2e8f0; opacity: 0.65; cursor: not-allowed;
+    }
+    .spinner {
+      width: 16px; height: 16px; border: 2.5px solid rgba(255,255,255,0.35);
+      border-top-color: #fff; border-radius: 50%; animation: spin 0.75s linear infinite; display: none;
+    }
+    .btn-submit.uploading .spinner { display: inline-block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .queue-box {
+      background: #eff6ff; border: 1px solid #bfdbfe; border-left: 4px solid #1e3a8a;
+      border-radius: 8px; padding: 14px 16px; margin-top: 14px; display: none;
+    }
+    .score-hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+    .big-score { font-size: 38px; font-weight: 800; color: #1e3a8a; line-height: 1; }
+    .pill-badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .pill-pass { background: #dcfce7; color: #15803d; }
+    .pill-fail { background: #fee2e2; color: #b91c1c; }
+    .pill-info { background: #eff6ff; color: #1e3a8a; }
+    .cat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 14px 0; }
+    .cat-box { border: 1px solid var(--border); border-radius: 8px; padding: 10px; text-align: center; background: #f8fafc; }
+    .cat-box .k { font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; }
+    .cat-box .v { font-size: 18px; font-weight: 800; color: var(--ink); margin-top: 3px; }
+    .btn-cert {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 12px 20px; border-radius: 8px; background: var(--accent); color: #fff;
+      font-weight: 700; text-decoration: none; border: none; cursor: pointer; font-size: 14px;
+    }
+    .btn-cert.locked { background: #94a3b8; cursor: not-allowed; pointer-events: none; }
+    .defect-row { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 10px; background: #f8fafc; }
+    .small-btn { padding: 7px 12px; border: 1px solid var(--border-strong); border-radius: 6px; background: #fff; font-size: 12px; font-weight: 700; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main class="portal-wrap">
+    <div class="topbar"></div>
+    <div class="nav-bar">
+      <div>
+        <div class="tag">5-DAY AGENTIC AI VAP  |  ACHARYA INSTITUTE OF TECHNOLOGY</div>
+        <h1 style="margin:0;font-size:24px;letter-spacing:-0.02em;">Student Submission &amp; Certificate Portal</h1>
+      </div>
+      <div class="nav-links">
+        <a class="nav-pill" href="/vote">Live Poll</a>
+        <a class="nav-pill active" href="/upload">Upload</a>
+        <a class="nav-pill" href="/feedback">Feedback</a>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" id="tab-submit" onclick="switchTab('submit')">1. Upload GitHub Repo</button>
+      <button class="tab-btn" id="tab-defect" onclick="switchTab('defect')">2. Day 5 Peer Defect Report</button>
+      <button class="tab-btn" id="tab-lookup" onclick="switchTab('lookup')">3. Check Score / Certificate</button>
+    </div>
+
+    <!-- TAB 1: PROJECT UPLOAD -->
+    <section id="panel-submit">
+      <form class="card" id="upload-form" novalidate>
+        <div class="grid-2">
+          <div>
+            <label for="f-name">Full Name *</label>
+            <input id="f-name" type="text" placeholder="e.g. Ananya Deshmukh" maxlength="80" required />
+            <div class="hint">Letters, spaces, dots, or hyphens only. No special characters.</div>
+          </div>
+          <div>
+            <label for="f-usn">USN *</label>
+            <input id="f-usn" type="text" placeholder="e.g. 1AY23EC014" maxlength="20" required />
+            <div class="hint">Alphanumeric only (re-uploading updates your score).</div>
+          </div>
+        </div>
+
+        <div style="margin-top:14px;">
+          <label for="f-college">College Name *</label>
+          <input id="f-college" type="text" value="Acharya Institute of Technology" maxlength="100" required />
+          <div class="hint">Letters, digits, spaces, commas, dots, or hyphens only.</div>
+        </div>
+
+        <div style="margin-top:14px;">
+          <label for="f-repo">Public GitHub Repository URL *</label>
+          <input id="f-repo" type="url" placeholder="https://github.com/username/vap-agentic-ai" required />
+          <div class="hint">Must be a public GitHub repo containing your Day 2 RAG + Day 4/5 extended capstone. Unmodified starter code scores 0/100.</div>
+        </div>
+
+        <div style="margin-top:14px;">
+          <label for="f-photo">Student Portrait Photo (JPG / PNG, max 2 MB) *</label>
+          <div class="photo-row">
+            <img id="photo-preview" class="avatar-prev" alt="Avatar preview" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='72' height='72'><rect width='100%' height='100%' fill='%23eff6ff'/><text x='50%' y='55%' font-size='22' text-anchor='middle' fill='%231e3a8a' font-family='sans-serif'>Photo</text></svg>" />
+            <div style="flex:1;">
+              <input id="f-photo" type="file" accept="image/png,image/jpeg" required />
+              <div class="hint">Appears on your official certificate and leaderboard card.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="err-msg" id="upload-err"></div>
+
+        <button type="submit" class="btn-submit" id="upload-btn">
+          <span class="spinner"></span>
+          <span id="upload-btn-text">Upload &amp; Run Automated Evaluation</span>
+        </button>
+
+        <div class="queue-box" id="queue-box">
+          <div style="font-weight:700;color:#1e3a8a;" id="queue-title">Queued for evaluation...</div>
+          <div style="font-size:13px;color:#334155;margin-top:4px;" id="queue-detail">Please keep this page open while your repository is graded.</div>
+        </div>
+      </form>
+    </section>
+
+    <!-- TAB 2: PEER DEFECT REPORT -->
+    <section id="panel-defect" style="display:none;">
+      <form class="card" id="defect-form" novalidate>
+        <h3 style="margin:0 0 6px;color:#1e3a8a;">Day 5 Peer Red-Team Defect Report</h3>
+        <p style="margin:0 0 14px;font-size:13.5px;color:var(--muted);">
+          Submit up to 5 adversarial inputs that expose crashes, missing quarantine, or traversal bugs in your partner's repo.
+          The evaluator automatically replays each input against their repo and credits verified faults found to your USN.
+        </p>
+        <div class="grid-2">
+          <div>
+            <label for="d-reporter">Your USN *</label>
+            <input id="d-reporter" type="text" placeholder="1AY23EC014" maxlength="20" required />
+          </div>
+          <div>
+            <label for="d-partner">Partner USN (or leave blank &amp; enter URL below)</label>
+            <input id="d-partner" type="text" placeholder="1AY23EC047" maxlength="20" />
+          </div>
+        </div>
+        <div style="margin-top:12px;">
+          <label for="d-partner-repo">Partner Public GitHub URL (optional if Partner USN given)</label>
+          <input id="d-partner-repo" type="url" placeholder="https://github.com/partner/vap-agentic-ai" />
+        </div>
+
+        <div style="margin-top:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <label style="margin:0;">Adversarial Test Cases (1 to 5)</label>
+            <button type="button" class="small-btn" onclick="addDefectRow()">+ Add Test Case</button>
+          </div>
+          <div id="defect-rows"></div>
+        </div>
+
+        <div class="err-msg" id="defect-err"></div>
+        <div class="ok-msg" id="defect-ok"></div>
+        <button type="submit" class="btn-submit" id="defect-btn">
+          <span class="spinner"></span>
+          <span id="defect-btn-text">Replay &amp; Verify Peer Defects</span>
+        </button>
+      </form>
+    </section>
+
+    <!-- TAB 3: CHECK EXISTING SUBMISSION -->
+    <section id="panel-lookup" style="display:none;">
+      <div class="card">
+        <label for="l-usn">Enter Your USN to View Score &amp; Download Certificate</label>
+        <div style="display:flex;gap:10px;margin-top:6px;">
+          <input id="l-usn" type="text" placeholder="e.g. 1AY23EC014" maxlength="20" />
+          <button type="button" class="btn-cert" style="background:#1e3a8a;" onclick="lookupByUsn()">Check</button>
+        </div>
+        <div class="err-msg" id="lookup-err"></div>
+      </div>
+    </section>
+
+    <!-- LIVE RESULT & CERTIFICATE CARD -->
+    <section class="card" id="result-card" style="display:none;">
+      <div class="score-hero">
+        <div style="display:flex;align-items:center;gap:14px;">
+          <img id="res-avatar" class="avatar-prev" alt="Student" />
+          <div>
+            <div style="font-size:19px;font-weight:800;" id="res-name"></div>
+            <div style="font-size:13px;color:var(--muted);" id="res-meta"></div>
+            <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+              <span class="pill-badge pill-info" id="res-edge">Edge Cases: 0/15</span>
+              <span class="pill-badge pill-info" id="res-peer">Peer Faults Found: 0</span>
+              <span class="pill-badge" id="res-grade">Grade</span>
+            </div>
+          </div>
+        </div>
+        <div style="text-align:right;">
+          <div class="big-score" id="res-score">0 / 100</div>
+          <div style="font-size:12px;color:var(--muted);" id="res-id"></div>
+        </div>
+      </div>
+
+      <div class="cat-grid" id="res-cats"></div>
+
+      <div id="res-llm" style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:14px;font-size:13.5px;"></div>
+      <div id="res-deductions" style="font-size:13px;color:#991b1b;margin-bottom:16px;"></div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;">
+        <a id="cert-dl-btn" class="btn-cert locked" href="#" target="_blank">Certificate Locked Until Day 5 Closing</a>
+        <a class="nav-pill" href="/feedback">Submit Day 5 Feedback &rarr;</a>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const NAME_RE = /^[A-Za-z][A-Za-z .\-]{1,79}$/;
+    const USN_RE = /^[A-Za-z0-9]{4,20}$/;
+    const COLLEGE_RE = /^[A-Za-z0-9 ,.\-]{3,100}$/;
+    const GITHUB_RE = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?\/?$/;
+    const DESC_RE = /^[A-Za-z0-9 ,.\-!?\r\n]{0,600}$/;
+
+    let photoBase64 = "";
+    let pollTimer = null;
+    let submitting = false;
+
+    function switchTab(name) {
+      ["submit", "defect", "lookup"].forEach((t) => {
+        document.getElementById("tab-" + t).classList.toggle("active", t === name);
+        document.getElementById("panel-" + t).style.display = t === name ? "block" : "none";
+      });
+    }
+
+    document.getElementById("f-photo").addEventListener("change", (ev) => {
+      const file = ev.target.files[0];
+      if (!file) { photoBase64 = ""; return; }
+      if (file.size > 2 * 1024 * 1024) {
+        showErr("upload-err", "Photo must be under 2 MB.");
+        ev.target.value = "";
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        photoBase64 = reader.result;
+        document.getElementById("photo-preview").src = photoBase64;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    function showErr(id, msg) {
+      const el = document.getElementById(id);
+      el.textContent = msg;
+      el.style.display = msg ? "block" : "none";
+    }
+
+    function setUploadLocked(locked, text) {
+      submitting = locked;
+      const btn = document.getElementById("upload-btn");
+      btn.disabled = locked;
+      btn.classList.toggle("uploading", locked);
+      document.getElementById("upload-btn-text").textContent = text;
+    }
+
+    document.getElementById("upload-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (submitting) return;
+      showErr("upload-err", "");
+
+      const name = document.getElementById("f-name").value.trim();
+      const usn = document.getElementById("f-usn").value.trim().toUpperCase();
+      const college = document.getElementById("f-college").value.trim();
+      const repo_url = document.getElementById("f-repo").value.trim();
+
+      if (!NAME_RE.test(name)) return showErr("upload-err", "Name must use letters, spaces, dots, or hyphens only (no special characters).");
+      if (!USN_RE.test(usn)) return showErr("upload-err", "USN must be 4-20 alphanumeric characters only (no special characters).");
+      if (!COLLEGE_RE.test(college)) return showErr("upload-err", "College name cannot contain special characters.");
+      if (!GITHUB_RE.test(repo_url)) return showErr("upload-err", "Repository URL must match https://github.com/<username>/<repo>");
+      if (!photoBase64) return showErr("upload-err", "Please upload your portrait photo (JPG/PNG).");
+
+      // Freeze button immediately on first click with dimmed colors & loading animation
+      setUploadLocked(true, "Uploading & Checking Repository...");
+      try {
+        const resp = await fetch("/api/upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, usn, college, repo_url, photo_base64: photoBase64 }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          setUploadLocked(false, "Upload & Run Automated Evaluation");
+          return showErr("upload-err", data.error || "Upload failed.");
+        }
+        startPolling(data.submission_id);
+      } catch (e) {
+        setUploadLocked(false, "Upload & Run Automated Evaluation");
+        showErr("upload-err", "Network error while uploading. Please try again.");
+      }
+    });
+
+    function startPolling(sid) {
+      if (pollTimer) clearInterval(pollTimer);
+      const qbox = document.getElementById("queue-box");
+      qbox.style.display = "block";
+      const check = async () => {
+        const r = await fetch("/api/submission/" + encodeURIComponent(sid));
+        if (!r.ok) return;
+        const d = await r.json();
+        if (d.status === "queued" || d.status === "evaluating") {
+          const posText = d.queue_position > 0
+            ? `Queued (#${d.queue_position} in line) — Estimated wait: ~${d.eta_seconds}s`
+            : `Evaluating your repository now — Estimated remaining: ~${d.eta_seconds}s`;
+          document.getElementById("queue-title").textContent = posText;
+          document.getElementById("queue-detail").textContent = d.status_message || "Running AST checks, 15 hidden RAG edge cases, fault injection, and memory tests...";
+          setUploadLocked(true, d.status === "queued" ? `Queued (#${d.queue_position})...` : "Evaluating Repo...");
+        } else {
+          clearInterval(pollTimer);
+          qbox.style.display = "none";
+          setUploadLocked(false, "Re-Upload Improved Repo");
+          renderResult(d);
+        }
+      };
+      check();
+      pollTimer = setInterval(check, 2000);
+    }
+
+    function renderResult(d) {
+      const card = document.getElementById("result-card");
+      card.style.display = "block";
+      document.getElementById("res-name").textContent = d.name;
+      document.getElementById("res-meta").textContent = `${d.usn}  |  ${d.college}`;
+      document.getElementById("res-score").textContent = `${d.total_score} / 100`;
+      document.getElementById("res-id").textContent = `ID: ${d.submission_id}`;
+      document.getElementById("res-edge").textContent = `Edge Cases: ${d.edge_cases_passed}/${d.edge_cases_total}`;
+      document.getElementById("res-peer").textContent = `Peer Faults Found: ${d.peer_faults_found || 0}`;
+      const gradeEl = document.getElementById("res-grade");
+      gradeEl.textContent = `Grade: ${d.grade}`;
+      gradeEl.className = "pill-badge " + (d.total_score >= 60 ? "pill-pass" : "pill-fail");
+      if (d.photo_b64) {
+        document.getElementById("res-avatar").src = "data:image/jpeg;base64," + d.photo_b64;
+      }
+
+      const b = d.breakdown || {};
+      const cats = [
+        ["RAG", b.rag_pipeline_25 ?? 0, 25],
+        ["ReAct + Tools", b.react_loop_20 ?? 0, 20],
+        ["Fault Recovery", b.fault_recovery_25 ?? 0, 25],
+        ["Memory", b.episodic_memory_20 ?? 0, 20],
+        ["Hygiene/Tests", b.hygiene_and_docs_10 ?? 0, 10],
+      ];
+      document.getElementById("res-cats").innerHTML = cats
+        .map(([k, v, m]) => `<div class="cat-box"><div class="k">${k}</div><div class="v">${v}/${m}</div></div>`)
+        .join("");
+
+      const llm = d.llm_judge || {};
+      document.getElementById("res-llm").innerHTML = llm.summary
+        ? `<strong>Evaluator Summary (${llm.quality_tier || ""}):</strong> ${escapeHtml(llm.summary)}`
+        : "Evaluation complete.";
+
+      const deds = d.deductions || [];
+      document.getElementById("res-deductions").innerHTML = deds.length
+        ? "<strong>Deductions:</strong><ul style='margin:6px 0 0 18px;padding:0;'>" + deds.map((x) => `<li>${escapeHtml(x)}</li>`).join("") + "</ul>"
+        : "<span style='color:#15803d;font-weight:700;'>Zero deductions — clean pass!</span>";
+
+      const dl = document.getElementById("cert-dl-btn");
+      if (d.certs_released && d.status === "completed") {
+        dl.href = d.certificate_url;
+        dl.classList.remove("locked");
+        dl.textContent = "Download Official PDF Certificate";
+      } else {
+        dl.href = "#";
+        dl.classList.add("locked");
+        dl.textContent = "Certificate Unlocks After Day 5 Closing";
+      }
+      card.scrollIntoView({ behavior: "smooth" });
+    }
+
+    async function lookupByUsn() {
+      showErr("lookup-err", "");
+      const usn = document.getElementById("l-usn").value.trim().toUpperCase();
+      if (!USN_RE.test(usn)) return showErr("lookup-err", "Enter a valid alphanumeric USN.");
+      const r = await fetch("/api/submission/by-usn/" + encodeURIComponent(usn));
+      const d = await r.json();
+      if (!r.ok) return showErr("lookup-err", d.error || "Not found.");
+      if (d.status === "queued" || d.status === "evaluating") {
+        switchTab("submit");
+        startPolling(d.submission_id);
+      } else {
+        renderResult(d);
+      }
+    }
+
+    // Peer defect rows
+    let defectCounter = 0;
+    function addDefectRow() {
+      const container = document.getElementById("defect-rows");
+      if (container.children.length >= 5) return;
+      defectCounter++;
+      const div = document.createElement("div");
+      div.className = "defect-row";
+      div.innerHTML = `
+        <div class="grid-2">
+          <div>
+            <label>Fault Category</label>
+            <select class="d-cat">
+              <option value="NaN">NaN / Non-Numeric Value</option>
+              <option value="corrupt_json">Malformed / Corrupt JSON</option>
+              <option value="missing_key">Missing Required Key</option>
+              <option value="wrong_type">Wrong Root JSON Type</option>
+              <option value="path_traversal">Path Traversal (../)</option>
+              <option value="out_of_domain">Out-of-Domain RAG Query</option>
+            </select>
+          </div>
+          <div>
+            <label>Target Tool (optional)</label>
+            <input class="d-tool" type="text" placeholder="e.g. read_telemetry or list_dir" maxlength="40" />
+          </div>
+        </div>
+        <div style="margin-top:8px;">
+          <label>Adversarial Input Payload (JSON or path/query)</label>
+          <textarea class="d-payload" rows="2" placeholder='e.g. [{"node_id":"T1","bus_v":"NaN","vds_peak_v":50,"temp_c":40}]'></textarea>
+        </div>
+        <div style="margin-top:8px;">
+          <label>Brief Description (no special characters)</label>
+          <input class="d-desc" type="text" placeholder="Describe the expected failure mode" maxlength="200" />
+        </div>`;
+      container.appendChild(div);
+    }
+    addDefectRow();
+
+    document.getElementById("defect-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      showErr("defect-err", "");
+      document.getElementById("defect-ok").style.display = "none";
+
+      const reporter_usn = document.getElementById("d-reporter").value.trim().toUpperCase();
+      const partner_usn = document.getElementById("d-partner").value.trim().toUpperCase();
+      const partner_repo_url = document.getElementById("d-partner-repo").value.trim();
+
+      if (!USN_RE.test(reporter_usn)) return showErr("defect-err", "Your USN must be 4-20 alphanumeric characters.");
+      if (partner_usn && !USN_RE.test(partner_usn)) return showErr("defect-err", "Partner USN must be alphanumeric.");
+      if (!partner_usn && !GITHUB_RE.test(partner_repo_url)) return showErr("defect-err", "Provide Partner USN or valid public GitHub URL.");
+
+      const defects = [];
+      for (const row of document.querySelectorAll("#defect-rows .defect-row")) {
+        const payload = row.querySelector(".d-payload").value.trim();
+        const desc = row.querySelector(".d-desc").value.trim();
+        if (!payload) continue;
+        if (!DESC_RE.test(desc)) return showErr("defect-err", "Defect description cannot contain special characters.");
+        defects.push({
+          category: row.querySelector(".d-cat").value,
+          target_tool: row.querySelector(".d-tool").value.trim(),
+          payload,
+          description: desc,
+        });
+      }
+      if (!defects.length) return showErr("defect-err", "Enter at least one adversarial payload.");
+
+      const btn = document.getElementById("defect-btn");
+      btn.disabled = true;
+      btn.classList.add("uploading");
+      document.getElementById("defect-btn-text").textContent = "Replaying Defects Against Partner Repo...";
+      try {
+        const resp = await fetch("/api/defect-report", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reporter_usn, partner_usn, partner_repo_url, defects }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showErr("defect-err", data.error || "Replay failed.");
+        } else {
+          const okEl = document.getElementById("defect-ok");
+          okEl.textContent = `Verified ${data.report.verified_faults_found} / ${data.report.submitted_count} faults! Your cumulative Peer Faults Found score is now ${data.reporter_total_faults_found}.`;
+          okEl.style.display = "block";
+        }
+      } catch {
+        showErr("defect-err", "Network error while replaying defects.");
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove("uploading");
+        document.getElementById("defect-btn-text").textContent = "Replay & Verify Peer Defects";
+      }
+    });
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+  </script>
+</body>
+</html>

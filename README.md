@@ -1,23 +1,32 @@
-# Live Classroom Phone Poll (`live-poll`)
+# Agentic AI VAP — Live Poll, Auto-Evaluation Portal, Leaderboard & Certificates
 
-Dedicated deployment branch for the anonymous classroom live phone poll web app used in the **5-Day Value Added Program (Department of ECE, Acharya Institute of Technology)**.
+Dedicated Render deployment branch (`https://agentic-ai-vap.onrender.com/`) for the **5-Day Value Added Program: Engineering Autonomous Agentic AI Systems with Vector RAG Memory** (Department of ECE, Acharya Institute of Technology).
 
-## Files in This Branch
-- `live_poll/poll_server.py` — Threaded Python stdlib HTTP server with dual Basic Auth and QR generator
-- `live_poll/static/` — Mobile voting view (`vote.html`), projector live chart (`present.html`), and stylesheet (`style.css`)
-- `live_poll/Dockerfile` — Container image for Render Docker deployment
-- `live_poll/test_poll.py` — End-to-end auth, admin, and 100-concurrent-vote test suite
-- `render.yaml` — Render.com Free Docker Web Service specification
-- `pyproject.toml` — Minimal dependencies (`qrcode[pil]` and `pytest`)
+## Routes & Roles
+- **Public Health Probe**: `/health`
+- **Student Portal (`ECE` / `december30`)**:
+  - `/vote` — Anonymous opening baseline mobile poll
+  - `/upload` — Submit Name, Portrait Photo, USN, College, and Public GitHub Repo URL for hybrid automated grading + Day 5 Peer Defect Report replay + Participation Certificate PDF download
+  - `/feedback` — 5-question workshop rating form (1–5 stars) + suggestions
+- **Instructor Command Center (`ECEKART` / `30december2222`)**:
+  - `/poll` / `/present` — Projector live poll results & controls
+  - `/scores` — Auto-refreshing ranked leaderboard (`Edge Cases X/15`, `Peer Faults Found`, 5-category breakdown), Certificate Release Lock toggle, Kahoot-style Animated Top-3 Podium, Top-3 Winner PDF certificates, Feedback Analytics, CSV & JSON Backup Export/Import
+  - `/logs` & `/logs/<submission_id>` — Detailed failed checks, hidden edge-case diagnostics, and tracebacks per student
 
-## Run Locally
+## Render Environment Variables
+Set these secret variables in the Render Dashboard (never commit them):
+- `DATABASE_URL` — Free Neon Postgres connection string (falls back to local JSON if unset)
+- `GROQ_API_KEYS` — Up to 5 comma-separated free Groq API keys for automatic 429 rotation
+- `EVAL_SECRET_KEY` — Vault passphrase (`Acharya-Eval-Vault-2026`) decrypting `live_poll/evaluator/hidden_cases.enc` in RAM
+
+## Keep Render Free Awake on Day 4 & Day 5
 ```powershell
-uv sync
-uv run python live_poll/poll_server.py --port 8765
-uv run pytest live_poll/test_poll.py -v
+uv run python live_poll/keep_alive.py
 ```
 
-## Render.com Deployment
-- Connect branch `live-poll` using Docker (`dockerfilePath: ./live_poll/Dockerfile`, `dockerContext: ./live_poll`, `healthCheckPath: /health`).
-- Student routes (`/`, `/vote`) use `POLL_STUDENT_USER` / `POLL_STUDENT_PASS` (default `ECE` / `december30`).
-- Instructor/projector routes (`/poll`, `/present`, `/qr.png`, `/api/admin`) use `POLL_ADMIN_USER` / `POLL_ADMIN_PASS` (default `ECEKART` / `30december2222`).
+## Run Locally & Test
+```powershell
+uv sync
+uv run pytest live_poll/test_poll.py -v
+uv run python live_poll/poll_server.py --port 8765
+```

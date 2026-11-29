@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Instructor Leaderboard &amp; Top-3 Podium — Agentic AI VAP</title>
+  <link rel="stylesheet" href="/style.css" />
+  <style>
+    .wrap { max-width: 1320px; margin: 0 auto; padding: 26px 24px 60px; }
+    .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 18px; }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .btn { padding: 9px 14px; border: 1.5px solid var(--border-strong); border-radius: 8px; background: #fff; color: var(--ink); font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+    .btn:hover { border-color: #1e3a8a; }
+    .btn-navy { background: #1e3a8a; border-color: #1e3a8a; color: #fff; }
+    .btn-orange { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-green { background: #15803d; border-color: #15803d; color: #fff; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .stat { border: 1px solid var(--border-strong); border-radius: 10px; padding: 14px 16px; background: #fff; }
+    .stat .k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 700; }
+    .stat .v { font-size: 24px; font-weight: 800; color: #1e3a8a; margin-top: 2px; }
+    .tabs { display: flex; gap: 8px; border-bottom: 1.5px solid var(--border); margin-bottom: 16px; }
+    .tab-btn { padding: 9px 16px; border: none; background: transparent; font-size: 14px; font-weight: 700; color: var(--muted); cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -1.5px; }
+    .tab-btn.active { color: #1e3a8a; border-bottom-color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; background: #fff; border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; }
+    th { text-align: left; background: #0f172a; color: #fff; padding: 11px 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+    td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:hover td { background: #f8fafc; }
+    .av { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; border: 1.5px solid #cbd5e1; vertical-align: middle; }
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; }
+    .p-ok { background: #dcfce7; color: #15803d; }
+    .p-fail { background: #fee2e2; color: #b91c1c; }
+    .p-wait { background: #fef3c7; color: #b45309; }
+    .p-info { background: #eff6ff; color: #1e3a8a; }
+    .winner-strip { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; padding: 12px 16px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; }
+
+    /* KAHOOT-STYLE FULL-SCREEN TOP-3 PODIUM OVERLAY */
+    .podium-overlay {
+      position: fixed; inset: 0; z-index: 9999; display: none; flex-direction: column;
+      background: radial-gradient(circle at top, #1e3a8a 0%, #0b1220 75%);
+      color: #fff; overflow: hidden;
+    }
+    .podium-overlay.open { display: flex; }
+    #confetti-canvas { position: absolute; inset: 0; pointer-events: none; }
+    .podium-head { position: relative; z-index: 2; text-align: center; padding: 28px 20px 10px; }
+    .podium-head h1 { margin: 6px 0 0; font-size: clamp(26px, 3.6vw, 44px); letter-spacing: -0.02em; }
+    .podium-stage {
+      position: relative; z-index: 2; flex: 1; display: flex; align-items: flex-end; justify-content: center;
+      gap: 28px; padding: 20px 24px 36px; max-width: 1020px; width: 100%; margin: 0 auto;
+    }
+    .podium-col {
+      flex: 1; max-width: 280px; display: flex; flex-direction: column; align-items: center;
+      opacity: 0; transform: translateY(60px) scale(0.92);
+      transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.65s ease;
+    }
+    .podium-col.revealed { opacity: 1; transform: translateY(0) scale(1); }
+    .p-avatar { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; border: 4px solid #fff; box-shadow: 0 10px 28px rgba(0,0,0,0.4); background: #eff6ff; }
+    .p-crown { font-size: 36px; margin-bottom: -6px; animation: bob 1.4s ease-in-out infinite; }
+    @keyframes bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+    .p-name { font-size: 20px; font-weight: 800; margin-top: 10px; text-align: center; }
+    .p-usn { font-size: 13px; color: #cbd5e1; margin-bottom: 10px; }
+    .p-pillar {
+      width: 100%; border-radius: 14px 14px 0 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; padding: 16px 10px; box-shadow: 0 14px 34px rgba(0,0,0,0.45);
+    }
+    .p-pillar.gold { height: 230px; background: linear-gradient(180deg, #f59e0b, #b45309); }
+    .p-pillar.silver { height: 175px; background: linear-gradient(180deg, #94a3b8, #475569); }
+    .p-pillar.bronze { height: 135px; background: linear-gradient(180deg, #ea580c, #9a3412); }
+    .p-rank-num { font-size: 46px; font-weight: 900; line-height: 1; }
+    .p-score-txt { font-size: 16px; font-weight: 700; margin-top: 6px; opacity: 0.95; }
+    .podium-controls {
+      position: relative; z-index: 2; padding: 16px 24px 26px; display: flex; justify-content: center;
+      gap: 12px; flex-wrap: wrap; background: rgba(15, 23, 42, 0.72); border-top: 1px solid rgba(255,255,255,0.12);
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="topbar"></div>
+    <div class="head">
+      <div>
+        <div class="tag">INSTRUCTOR COMMAND CENTER  |  AGENTIC AI VAP</div>
+        <h1 style="margin:0;font-size:28px;letter-spacing:-0.02em;">Cohort Leaderboard &amp; Certificates</h1>
+      </div>
+      <div class="btn-row">
+        <a class="btn" href="/poll">Live Poll</a>
+        <a class="btn" href="/logs">All Failure Logs</a>
+        <button class="btn btn-orange" onclick="openPodium()">&#127942; Reveal Top-3 Podium</button>
+        <button class="btn btn-navy" id="cert-toggle-btn" onclick="toggleCerts()">Certificates: Locked</button>
+        <a class="btn" href="/api/scores.csv">Export Scores CSV</a>
+        <a class="btn" href="/api/backup">Backup JSON</a>
+        <label class="btn" style="margin:0;">Import Backup<input type="file" id="restore-file" accept=".json" style="display:none;" /></label>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Submissions</div><div class="v" id="st-total">0</div></div>
+      <div class="stat"><div class="k">Average Score</div><div class="v" id="st-avg">0</div></div>
+      <div class="stat"><div class="k">Avg Eval Time</div><div class="v" id="st-time">0s</div></div>
+      <div class="stat"><div class="k">Storage Backend</div><div class="v" id="st-db" style="font-size:18px;padding-top:5px;">JSON</div></div>
+      <div class="stat"><div class="k">Feedback Replies</div><div class="v" id="st-fb">0</div></div>
+    </div>
+
+    <div class="winner-strip">
+      <strong style="color:#92400e;">Top-3 Winner Certificates (PDF):</strong>
+      <a class="btn" href="/certificate/winner/1.pdf" target="_blank">&#129351; 1st Place Gold</a>
+      <a class="btn" href="/certificate/winner/2.pdf" target="_blank">&#129352; 2nd Place Silver</a>
+      <a class="btn" href="/certificate/winner/3.pdf" target="_blank">&#129353; 3rd Place Bronze</a>
+      <span style="font-size:12.5px;color:#78350f;margin-left:auto;">Auto-refreshes every 5 seconds</span>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" id="t-board" onclick="showTab('board')">Ranked Leaderboard</button>
+      <button class="tab-btn" id="t-fb" onclick="showTab('fb')">Workshop Feedback Analytics</button>
+    </div>
+
+    <section id="sec-board">
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Student</th>
+              <th>Repo</th>
+              <th>Status</th>
+              <th>Score</th>
+              <th>Edge Cases</th>
+              <th>Peer Faults</th>
+              <th>Breakdown (R/A/F/M/H)</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="board-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="sec-fb" style="display:none;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h3 style="margin:0;color:#1e3a8a;">Student Star Ratings (1–5) &amp; Suggestions</h3>
+        <a class="btn" href="/api/feedback.csv">Export Feedback CSV</a>
+      </div>
+      <div class="stats" id="fb-avgs"></div>
+      <table>
+        <thead><tr><th>Name / USN</th><th>Ratings (Q1..Q5)</th><th>Suggestions</th><th>Time</th></tr></thead>
+        <tbody id="fb-body"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <!-- KAHOOT-STYLE TOP-3 PODIUM OVERLAY -->
+  <div class="podium-overlay" id="podium-overlay">
+    <canvas id="confetti-canvas"></canvas>
+    <div class="podium-head">
+      <div style="font-size:13px;font-weight:700;letter-spacing:0.14em;color:#fbbf24;">ACHARYA INSTITUTE OF TECHNOLOGY  ·  ECE AGENTIC AI VAP</div>
+      <h1>Top 3 Cohort Champions</h1>
+    </div>
+    <div class="podium-stage">
+      <!-- 2nd Place (Left) -->
+      <div class="podium-col" id="pod-2">
+        <img class="p-avatar" id="pod2-img" alt="2nd" />
+        <div class="p-name" id="pod2-name">—</div>
+        <div class="p-usn" id="pod2-usn">—</div>
+        <div class="p-pillar silver">
+          <div class="p-rank-num">2</div>
+          <div class="p-score-txt" id="pod2-score">0 / 100</div>
+        </div>
+      </div>
+      <!-- 1st Place (Center) -->
+      <div class="podium-col" id="pod-1">
+        <div class="p-crown">&#128081;</div>
+        <img class="p-avatar" id="pod1-img" alt="1st" style="width:112px;height:112px;border-color:#fbbf24;" />
+        <div class="p-name" id="pod1-name" style="font-size:23px;color:#fef08a;">—</div>
+        <div class="p-usn" id="pod1-usn">—</div>
+        <div class="p-pillar gold">
+          <div class="p-rank-num">1</div>
+          <div class="p-score-txt" id="pod1-score">0 / 100</div>
+        </div>
+      </div>
+      <!-- 3rd Place (Right) -->
+      <div class="podium-col" id="pod-3">
+        <img class="p-avatar" id="pod3-img" alt="3rd" />
+        <div class="p-name" id="pod3-name">—</div>
+        <div class="p-usn" id="pod3-usn">—</div>
+        <div class="p-pillar bronze">
+          <div class="p-rank-num">3</div>
+          <div class="p-score-txt" id="pod3-score">0 / 100</div>
+        </div>
+      </div>
+    </div>
+    <div class="podium-controls">
+      <button class="btn btn-orange" id="pod-next-btn" onclick="revealNextPodium()">Reveal 3rd Place &rarr;</button>
+      <a class="btn" href="/certificate/winner/1.pdf" target="_blank">1st Gold PDF</a>
+      <a class="btn" href="/certificate/winner/2.pdf" target="_blank">2nd Silver PDF</a>
+      <a class="btn" href="/certificate/winner/3.pdf" target="_blank">3rd Bronze PDF</a>
+      <button class="btn" onclick="closePodium()">Close Podium</button>
+    </div>
+  </div>
+
+  <script>
+    let latestData = null;
+    let podiumStep = 0;
+    let confettiParticles = [];
+    let confettiRaf = null;
+
+    function showTab(name) {
+      document.getElementById("t-board").classList.toggle("active", name === "board");
+      document.getElementById("t-fb").classList.toggle("active", name === "fb");
+      document.getElementById("sec-board").style.display = name === "board" ? "block" : "none";
+      document.getElementById("sec-fb").style.display = name === "fb" ? "block" : "none";
+    }
+
+    async function loadScores() {
+      const r = await fetch("/api/scores");
+      if (!r.ok) return;
+      const d = await r.json();
+      latestData = d;
+      const rows = d.leaderboard || [];
+      const completed = rows.filter((x) => x.status === "completed");
+      const avg = completed.length ? Math.round(completed.reduce((a, b) => a + b.total_score, 0) / completed.length) : 0;
+
+      document.getElementById("st-total").textContent = rows.length;
+      document.getElementById("st-avg").textContent = `${avg}/100`;
+      document.getElementById("st-time").textContent = `${d.avg_eval_seconds}s`;
+      document.getElementById("st-db").textContent = (d.storage_backend || "json").toUpperCase();
+      document.getElementById("st-fb").textContent = (d.feedback || {}).count || 0;
+
+      const tbtn = document.getElementById("cert-toggle-btn");
+      tbtn.textContent = d.certs_released ? "Certificates: UNLOCKED" : "Certificates: LOCKED";
+      tbtn.className = "btn " + (d.certs_released ? "btn-green" : "btn-navy");
+
+      const tbody = document.getElementById("board-body");
+      tbody.innerHTML = rows.length ? rows.map((x) => {
+        const b = x.breakdown || {};
+        const av = x.photo_b64 ? `data:image/jpeg;base64,${x.photo_b64}` : "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='38' height='38'><rect width='100%' height='100%' fill='%23eff6ff'/></svg>";
+        const stCls = x.status === "completed" ? (x.total_score >= 60 ? "p-ok" : "p-fail") : "p-wait";
+        const starterTag = x.unmodified_starter ? `<div class="pill p-fail" style="margin-top:3px;">Starter Code (0)</div>` : "";
+        return `<tr>
+          <td><strong>#${x.rank}</strong></td>
+          <td><div style="display:flex;align-items:center;gap:10px;"><img class="av" src="${av}" /><div><strong>${esc(x.name)}</strong><div style="font-size:12px;color:#64748b;">${esc(x.usn)}</div></div></div></td>
+          <td><a href="${esc(x.repo_url)}" target="_blank" style="color:#1e3a8a;font-weight:600;">GitHub &nearr;</a></td>
+          <td><span class="pill ${stCls}">${esc(x.status)}</span>${starterTag}</td>
+          <td><strong style="font-size:16px;">${x.total_score}</strong>/100 <span class="pill ${x.total_score >= 60 ? "p-ok" : "p-fail"}">${esc(x.grade)}</span></td>
+          <td><span class="pill p-info">${x.edge_cases_passed}/${x.edge_cases_total}</span></td>
+          <td><strong>${x.peer_faults_found || 0}</strong></td>
+          <td style="font-family:monospace;font-size:12px;">${b.rag_pipeline_25??0}/${b.react_loop_20??0}/${b.fault_recovery_25??0}/${b.episodic_memory_20??0}/${b.hygiene_and_docs_10??0}</td>
+          <td>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <a class="btn" style="padding:5px 9px;font-size:12px;" href="/logs/${encodeURIComponent(x.submission_id)}">View Logs (${(x.failure_logs||[]).length})</a>
+              <button class="btn" style="padding:5px 9px;font-size:12px;" onclick="regrade('${esc(x.submission_id)}')">Regrade</button>
+              <a class="btn" style="padding:5px 9px;font-size:12px;" href="/certificate/${encodeURIComponent(x.submission_id)}.pdf" target="_blank">Cert</a>
+            </div>
+          </td>
+        </tr>`;
+      }).join("") : `<tr><td colspan="9" style="text-align:center;color:#64748b;padding:28px;">No student submissions yet.</td></tr>`;
+
+      // Render feedback tab
+      const fb = d.feedback || { averages: {}, entries: [] };
+      const labels = { q1_overall: "Overall", q2_hands_on: "Hands-On", q3_instructor: "Instructor", q4_pace: "Pace", q5_confidence: "Confidence" };
+      document.getElementById("fb-avgs").innerHTML = Object.entries(labels).map(([k, lbl]) =>
+        `<div class="stat"><div class="k">${lbl}</div><div class="v">${fb.averages[k] || 0} &#9733;</div></div>`
+      ).join("");
+      document.getElementById("fb-body").innerHTML = (fb.entries || []).map((f) =>
+        `<tr><td><strong>${esc(f.name)}</strong><div style="font-size:12px;color:#64748b;">${esc(f.usn || "")}</div></td>
+         <td style="font-family:monospace;">${f.q1_overall}/${f.q2_hands_on}/${f.q3_instructor}/${f.q4_pace}/${f.q5_confidence}</td>
+         <td>${esc(f.suggestions || "—")}</td><td style="font-size:12px;color:#64748b;">${esc(f.created_at || "")}</td></tr>`
+      ).join("") || `<tr><td colspan="4" style="text-align:center;color:#64748b;padding:20px;">No feedback submitted yet.</td></tr>`;
+    }
+
+    async function toggleCerts() {
+      await fetch("/api/scores/toggle-certs", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      loadScores();
+    }
+
+    async function regrade(sid) {
+      await fetch("/api/scores/regrade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ submission_id: sid }) });
+      loadScores();
+    }
+
+    document.getElementById("restore-file").addEventListener("change", async (ev) => {
+      const f = ev.target.files[0];
+      if (!f) return;
+      const text = await f.text();
+      await fetch("/api/restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
+      ev.target.value = "";
+      loadScores();
+    });
+
+    // Kahoot-style Podium Reveal
+    function openPodium() {
+      const board = ((latestData || {}).leaderboard || []).filter((x) => x.status === "completed");
+      [1, 2, 3].forEach((rank) => {
+        const w = board[rank - 1];
+        document.getElementById(`pod-${rank}`).classList.remove("revealed");
+        document.getElementById(`pod${rank}-name`).textContent = w ? w.name : "TBD";
+        document.getElementById(`pod${rank}-usn`).textContent = w ? `${w.usn}  ·  Edge ${w.edge_cases_passed}/${w.edge_cases_total}` : "—";
+        document.getElementById(`pod${rank}-score`).textContent = w ? `${w.total_score} / 100 (${w.grade})` : "—";
+        document.getElementById(`pod${rank}-img`).src = (w && w.photo_b64)
+          ? `data:image/jpeg;base64,${w.photo_b64}`
+          : "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='96' height='96'><rect width='100%' height='100%' fill='%23eff6ff'/></svg>";
+      });
+      podiumStep = 0;
+      document.getElementById("pod-next-btn").textContent = "Reveal 3rd Place →";
+      document.getElementById("pod-next-btn").disabled = false;
+      document.getElementById("podium-overlay").classList.add("open");
+    }
+
+    function revealNextPodium() {
+      podiumStep++;
+      if (podiumStep === 1) {
+        document.getElementById("pod-3").classList.add("revealed");
+        burstConfetti(45);
+        document.getElementById("pod-next-btn").textContent = "Reveal 2nd Place →";
+      } else if (podiumStep === 2) {
+        document.getElementById("pod-2").classList.add("revealed");
+        burstConfetti(65);
+        document.getElementById("pod-next-btn").textContent = "Reveal 1st Place Champion! →";
+      } else if (podiumStep === 3) {
+        document.getElementById("pod-1").classList.add("revealed");
+        burstConfetti(140);
+        document.getElementById("pod-next-btn").textContent = "Congratulations Champions!";
+        document.getElementById("pod-next-btn").disabled = true;
+      }
+    }
+
+    function closePodium() {
+      document.getElementById("podium-overlay").classList.remove("open");
+      if (confettiRaf) cancelAnimationFrame(confettiRaf);
+      confettiParticles = [];
+    }
+
+    function burstConfetti(count) {
+      const cv = document.getElementById("confetti-canvas");
+      cv.width = window.innerWidth;
+      cv.height = window.innerHeight;
+      const cols = ["#fbbf24", "#ea580c", "#38bdf8", "#4ade80", "#f43f5e", "#ffffff"];
+      for (let i = 0; i < count; i++) {
+        confettiParticles.push({
+          x: Math.random() * cv.width,
+          y: -20 - Math.random() * 140,
+          vx: (Math.random() - 0.5) * 4,
+          vy: 2.5 + Math.random() * 4.5,
+          size: 6 + Math.random() * 6,
+          rot: Math.random() * 360,
+          vrot: (Math.random() - 0.5) * 10,
+          color: cols[i % cols.length],
+        });
+      }
+      if (!confettiRaf) animateConfetti();
+    }
+
+    function animateConfetti() {
+      const cv = document.getElementById("confetti-canvas");
+      const ctx = cv.getContext("2d");
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      confettiParticles = confettiParticles.filter((p) => p.y < cv.height + 20);
+      for (const p of confettiParticles) {
+        p.x += p.vx; p.y += p.vy; p.rot += p.vrot;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate((p.rot * Math.PI) / 180);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.6);
+        ctx.restore();
+      }
+      if (confettiParticles.length) {
+        confettiRaf = requestAnimationFrame(animateConfetti);
+      } else {
+        confettiRaf = null;
+      }
+    }
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    loadScores();
+    setInterval(loadScores, 5000);
+  </script>
+</body>
+</html>

@@ -9,6 +9,8 @@ __pycache__/
 *.pyo
 .pytest_cache/
 
-# Runtime poll outputs
+# Runtime poll & submissions outputs
 poll_state.json
 qr_poll_join.png
+live_poll/data/
+submissions_store.json

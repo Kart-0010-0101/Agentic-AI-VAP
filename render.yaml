@@ -15,3 +15,9 @@ services:
         value: ECEKART
       - key: POLL_ADMIN_PASS
         value: 30december2222
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEYS
+        sync: false
+      - key: EVAL_SECRET_KEY
+        sync: false

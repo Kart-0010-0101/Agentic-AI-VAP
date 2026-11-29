@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Workshop Feedback — Agentic AI VAP</title>
+  <link rel="stylesheet" href="/style.css" />
+  <style>
+    .fb-wrap { max-width: 640px; margin: 0 auto; padding: 28px 20px 56px; }
+    .nav-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; align-items: center; justify-content: space-between; }
+    .nav-pill { padding: 7px 14px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--ink); text-decoration: none; background: #fff; }
+    .nav-pill.active { background: #1e3a8a; border-color: #1e3a8a; color: #fff; }
+    .card { border: 1px solid var(--border-strong); border-radius: 12px; padding: 22px; background: #fff; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 5px; }
+    input[type="text"], textarea { width: 100%; padding: 10px 12px; border: 1.5px solid var(--border-strong); border-radius: 8px; font-size: 14px; font-family: inherit; }
+    .q-block { padding: 14px 0; border-top: 1px solid var(--border); }
+    .q-title { font-size: 14.5px; font-weight: 700; color: var(--ink); margin-bottom: 10px; }
+    .stars { display: flex; gap: 8px; }
+    .star-btn {
+      width: 46px; height: 42px; border: 1.5px solid var(--border-strong); border-radius: 8px;
+      background: #fff; font-size: 15px; font-weight: 800; color: var(--muted); cursor: pointer;
+    }
+    .star-btn.active { background: #fff7ed; border-color: var(--accent); color: var(--accent); }
+    .btn-submit {
+      width: 100%; margin-top: 18px; min-height: 48px; border: none; border-radius: 9px;
+      background: #1e3a8a; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
+    }
+    .btn-submit:disabled { background: #64748b; opacity: 0.65; cursor: not-allowed; }
+    .err-msg { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 10px 12px; font-size: 13px; font-weight: 600; margin-top: 12px; display: none; }
+    .ok-card { display: none; text-align: center; padding: 32px 20px; }
+  </style>
+</head>
+<body>
+  <main class="fb-wrap">
+    <div class="topbar"></div>
+    <div class="nav-bar">
+      <div>
+        <div class="tag">5-DAY AGENTIC AI VAP  |  ACHARYA INSTITUTE OF TECHNOLOGY</div>
+        <h1 style="margin:0;font-size:24px;">Workshop Feedback</h1>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <a class="nav-pill" href="/vote">Live Poll</a>
+        <a class="nav-pill" href="/upload">Upload</a>
+        <a class="nav-pill active" href="/feedback">Feedback</a>
+      </div>
+    </div>
+
+    <form class="card" id="fb-form" novalidate>
+      <p style="margin:0 0 16px;font-size:13.5px;color:var(--muted);">
+        Rate each aspect of the 5-Day Value Added Program from <strong>1 (Needs Improvement)</strong> to <strong>5 (Excellent)</strong>. Name and USN are optional.
+      </p>
+      <div class="grid-2">
+        <div>
+          <label for="fb-name">Name (Optional)</label>
+          <input id="fb-name" type="text" placeholder="Leave blank for Anonymous" maxlength="80" />
+        </div>
+        <div>
+          <label for="fb-usn">USN (Optional)</label>
+          <input id="fb-usn" type="text" placeholder="e.g. 1AY23EC014" maxlength="20" />
+        </div>
+      </div>
+
+      <div id="questions"></div>
+
+      <div class="q-block">
+        <label for="fb-sugg">Suggestions / Key Takeaways (Optional, no special characters)</label>
+        <textarea id="fb-sugg" rows="4" maxlength="600" placeholder="What helped you most, and what should we improve for the next cohort?"></textarea>
+      </div>
+
+      <div class="err-msg" id="fb-err"></div>
+      <button type="submit" class="btn-submit" id="fb-btn">Submit Workshop Feedback</button>
+    </form>
+
+    <div class="card ok-card" id="fb-done">
+      <div style="font-size:40px;margin-bottom:8px;">&#10003;</div>
+      <h2 style="margin:0 0 8px;color:#15803d;">Thank You for Your Feedback!</h2>
+      <p style="color:var(--muted);margin:0 0 18px;">Your response has been recorded. You can now check or download your certificate on the Upload page once unlocked.</p>
+      <a class="nav-pill active" href="/upload">Return to Upload &amp; Certificate Portal</a>
+    </div>
+  </main>
+
+  <script>
+    const QUESTIONS = [
+      ["q1_overall", "1. Overall quality and organization of the 5-Day VAP"],
+      ["q2_hands_on", "2. Practical value of the RAG, ReAct, and Capstone hands-on labs"],
+      ["q3_instructor", "3. Clarity of explanations, live demos, and instructor support"],
+      ["q4_pace", "4. Pacing, daily timetable, and Peer Red-Team sessions"],
+      ["q5_confidence", "5. Your confidence building autonomous Agentic AI systems independently"],
+    ];
+    const ratings = {};
+
+    const qWrap = document.getElementById("questions");
+    QUESTIONS.forEach(([key, text]) => {
+      const div = document.createElement("div");
+      div.className = "q-block";
+      div.innerHTML = `<div class="q-title">${text} *</div><div class="stars" data-key="${key}">` +
+        [1, 2, 3, 4, 5].map((n) => `<button type="button" class="star-btn" data-val="${n}">${n} &#9733;</button>`).join("") +
+        `</div>`;
+      qWrap.appendChild(div);
+    });
+
+    qWrap.addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".star-btn");
+      if (!btn) return;
+      const box = btn.closest(".stars");
+      const key = box.dataset.key;
+      const val = Number(btn.dataset.val);
+      ratings[key] = val;
+      box.querySelectorAll(".star-btn").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.val) <= val);
+      });
+    });
+
+    const NAME_RE = /^[A-Za-z][A-Za-z .\-]{1,79}$/;
+    const USN_RE = /^[A-Za-z0-9]{4,20}$/;
+    const TEXT_RE = /^[A-Za-z0-9 ,.\-!?\r\n]{0,600}$/;
+
+    function showErr(msg) {
+      const el = document.getElementById("fb-err");
+      el.textContent = msg;
+      el.style.display = msg ? "block" : "none";
+    }
+
+    document.getElementById("fb-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      showErr("");
+      const name = document.getElementById("fb-name").value.trim();
+      const usn = document.getElementById("fb-usn").value.trim().toUpperCase();
+      const suggestions = document.getElementById("fb-sugg").value.trim();
+
+      if (name && !NAME_RE.test(name)) return showErr("Name cannot contain special characters.");
+      if (usn && !USN_RE.test(usn)) return showErr("USN must be alphanumeric only.");
+      if (!TEXT_RE.test(suggestions)) return showErr("Suggestions may only contain letters, digits, spaces, and basic punctuation (.,-!?).");
+      for (const [key] of QUESTIONS) {
+        if (!ratings[key]) return showErr("Please select a 1-5 rating for all five questions.");
+      }
+
+      const btn = document.getElementById("fb-btn");
+      btn.disabled = true;
+      btn.textContent = "Submitting...";
+      try {
+        const resp = await fetch("/api/feedback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, usn, ...ratings, suggestions }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          btn.disabled = false;
+          btn.textContent = "Submit Workshop Feedback";
+          return showErr(data.error || "Could not submit feedback.");
+        }
+        document.getElementById("fb-form").style.display = "none";
+        document.getElementById("fb-done").style.display = "block";
+      } catch {
+        btn.disabled = false;
+        btn.textContent = "Submit Workshop Feedback";
+        showErr("Network error while submitting feedback.");
+      }
+    });
+  </script>
+</body>
+</html>

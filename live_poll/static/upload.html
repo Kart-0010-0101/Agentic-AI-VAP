@@ -27,6 +27,34 @@
     .ok-msg { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 10px 12px; font-size: 13px; font-weight: 600; margin-top: 12px; display: none; }
     .photo-row { display: flex; align-items: center; gap: 16px; margin-top: 8px; }
     .avatar-prev { width: 72px; height: 72px; border-radius: 50%; border: 2px solid #1e3a8a; object-fit: cover; background: #eff6ff; flex-shrink: 0; }
+    .cropper-panel {
+      display: none; margin-top: 12px; padding: 16px; border: 1px solid #d6c8a8;
+      border-radius: 12px; background: #fcfbf7;
+    }
+    .cropper-panel.open { display: flex; flex-wrap: wrap; gap: 22px; align-items: center; justify-content: space-between; }
+    .crop-stage-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    .crop-canvas {
+      width: 220px; height: 220px; border-radius: 12px; border: 1.5px solid #cbd5e1;
+      cursor: grab; touch-action: none; background: #0f172a; display: block;
+    }
+    .crop-canvas:active { cursor: grabbing; }
+    .crop-controls { display: flex; align-items: center; gap: 10px; width: 220px; font-size: 12px; font-weight: 700; color: #334155; }
+    .crop-controls input[type="range"] { flex: 1; accent-color: #0d1e3a; cursor: pointer; }
+    .cert-circle-wrap {
+      display: flex; flex-direction: column; align-items: center; gap: 8px; flex: 1; min-width: 170px;
+      padding: 14px 16px; border-radius: 10px; background: #fff; border: 1px dashed #d6c8a8;
+    }
+    .cert-circle-ring {
+      width: 126px; height: 126px; border-radius: 50%; padding: 4px;
+      border: 1.5px solid #c08a1e; display: flex; align-items: center; justify-content: center;
+      background: #fcfbf7;
+    }
+    .cert-circle-inner {
+      width: 114px; height: 114px; border-radius: 50%; padding: 3px;
+      border: 3px solid #c08a1e; box-shadow: inset 0 0 0 2px #0d1e3a;
+      overflow: hidden; background: #e5ecf4; display: flex; align-items: center; justify-content: center;
+    }
+    .cert-circle-inner img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
     .btn-submit {
       width: 100%; margin-top: 16px; min-height: 48px; border: none; border-radius: 9px;
       background: #1e3a8a; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
@@ -122,7 +150,27 @@
             <img id="photo-preview" class="avatar-prev" alt="Avatar preview" src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='72' height='72'><rect width='100%' height='100%' fill='%23eff6ff'/><text x='50%' y='55%' font-size='22' text-anchor='middle' fill='%231e3a8a' font-family='sans-serif'>Photo</text></svg>" />
             <div style="flex:1;">
               <input id="f-photo" type="file" accept="image/png,image/jpeg" required />
-              <div class="hint">Appears on your official certificate and leaderboard card.</div>
+              <div class="hint">Pick a photo, then drag and zoom inside the circular frame so your face fits cleanly on your certificate.</div>
+            </div>
+          </div>
+          <div class="cropper-panel" id="cropper-panel">
+            <div class="crop-stage-wrap">
+              <canvas id="crop-canvas" class="crop-canvas" width="220" height="220"></canvas>
+              <div class="crop-controls">
+                <span>Zoom</span>
+                <input id="crop-zoom" type="range" min="1" max="3" step="0.02" value="1" />
+                <button type="button" class="small-btn" id="crop-reset">Reset</button>
+              </div>
+              <div class="hint" style="margin:0;text-align:center;">Drag to center · Scroll or slide to zoom</div>
+            </div>
+            <div class="cert-circle-wrap">
+              <div style="font-size:11px;font-weight:800;letter-spacing:0.06em;color:#8f6310;text-transform:uppercase;">Certificate Circular Fit</div>
+              <div class="cert-circle-ring">
+                <div class="cert-circle-inner">
+                  <img id="cert-circle-preview" alt="Circular certificate portrait preview" />
+                </div>
+              </div>
+              <div class="hint" style="margin:0;text-align:center;">Exact circular framing used on your PDF certificate.</div>
             </div>
           </div>
         </div>
@@ -244,18 +292,167 @@
       });
     }
 
+    // Interactive circular photo cropper (mouse + touch pan, zoom slider + wheel, 512x512 circular PNG export)
+    const cropPanel = document.getElementById("cropper-panel");
+    const cropCanvas = document.getElementById("crop-canvas");
+    const cropCtx = cropCanvas.getContext("2d");
+    const cropZoomEl = document.getElementById("crop-zoom");
+    const cropResetBtn = document.getElementById("crop-reset");
+    const certCirclePreview = document.getElementById("cert-circle-preview");
+
+    const STAGE_SIZE = 220;
+    const CIRCLE_R = 94;
+    const EXPORT_SIZE = 512;
+    let cropImg = null;
+    let cropState = { zoom: 1, ox: 0, oy: 0, baseScale: 1, dragging: false, px: 0, py: 0 };
+
+    function clampCropOffsets() {
+      if (!cropImg) return;
+      const scale = cropState.baseScale * cropState.zoom;
+      const halfW = (cropImg.naturalWidth * scale) / 2;
+      const halfH = (cropImg.naturalHeight * scale) / 2;
+      const maxOx = Math.max(0, halfW - CIRCLE_R);
+      const maxOy = Math.max(0, halfH - CIRCLE_R);
+      cropState.ox = Math.max(-maxOx, Math.min(maxOx, cropState.ox));
+      cropState.oy = Math.max(-maxOy, Math.min(maxOy, cropState.oy));
+    }
+
+    function exportCircularPng() {
+      if (!cropImg) return "";
+      const out = document.createElement("canvas");
+      out.width = EXPORT_SIZE;
+      out.height = EXPORT_SIZE;
+      const octx = out.getContext("2d");
+      octx.clearRect(0, 0, EXPORT_SIZE, EXPORT_SIZE);
+      octx.save();
+      octx.beginPath();
+      octx.arc(EXPORT_SIZE / 2, EXPORT_SIZE / 2, EXPORT_SIZE / 2, 0, Math.PI * 2);
+      octx.closePath();
+      octx.clip();
+
+      const ratio = (EXPORT_SIZE / 2) / CIRCLE_R;
+      const scale = cropState.baseScale * cropState.zoom * ratio;
+      const dw = cropImg.naturalWidth * scale;
+      const dh = cropImg.naturalHeight * scale;
+      const dx = EXPORT_SIZE / 2 + cropState.ox * ratio - dw / 2;
+      const dy = EXPORT_SIZE / 2 + cropState.oy * ratio - dh / 2;
+      octx.drawImage(cropImg, dx, dy, dw, dh);
+      octx.restore();
+      return out.toDataURL("image/png");
+    }
+
+    function renderCropper() {
+      if (!cropImg) return;
+      clampCropOffsets();
+      const cx = STAGE_SIZE / 2;
+      const cy = STAGE_SIZE / 2;
+      const scale = cropState.baseScale * cropState.zoom;
+      const dw = cropImg.naturalWidth * scale;
+      const dh = cropImg.naturalHeight * scale;
+      const dx = cx + cropState.ox - dw / 2;
+      const dy = cy + cropState.oy - dh / 2;
+
+      cropCtx.clearRect(0, 0, STAGE_SIZE, STAGE_SIZE);
+      cropCtx.fillStyle = "#0f172a";
+      cropCtx.fillRect(0, 0, STAGE_SIZE, STAGE_SIZE);
+      cropCtx.drawImage(cropImg, dx, dy, dw, dh);
+
+      // Dim outside the circular crop mask
+      cropCtx.save();
+      cropCtx.beginPath();
+      cropCtx.rect(0, 0, STAGE_SIZE, STAGE_SIZE);
+      cropCtx.arc(cx, cy, CIRCLE_R, 0, Math.PI * 2, true);
+      cropCtx.fillStyle = "rgba(13, 30, 58, 0.58)";
+      cropCtx.fill("evenodd");
+
+      // Gold & ivory circular ring guide matching certificate frame
+      cropCtx.beginPath();
+      cropCtx.arc(cx, cy, CIRCLE_R, 0, Math.PI * 2);
+      cropCtx.strokeStyle = "#f3ce74";
+      cropCtx.lineWidth = 2.5;
+      cropCtx.stroke();
+      cropCtx.restore();
+
+      // Update live circular preview & export payload
+      photoBase64 = exportCircularPng();
+      document.getElementById("photo-preview").src = photoBase64;
+      certCirclePreview.src = photoBase64;
+    }
+
+    cropCanvas.addEventListener("pointerdown", (ev) => {
+      if (!cropImg) return;
+      cropState.dragging = true;
+      cropState.px = ev.clientX;
+      cropState.py = ev.clientY;
+      cropCanvas.setPointerCapture(ev.pointerId);
+    });
+    cropCanvas.addEventListener("pointermove", (ev) => {
+      if (!cropState.dragging || !cropImg) return;
+      cropState.ox += ev.clientX - cropState.px;
+      cropState.oy += ev.clientY - cropState.py;
+      cropState.px = ev.clientX;
+      cropState.py = ev.clientY;
+      renderCropper();
+    });
+    const endDrag = () => { cropState.dragging = false; };
+    cropCanvas.addEventListener("pointerup", endDrag);
+    cropCanvas.addEventListener("pointercancel", endDrag);
+    cropCanvas.addEventListener("wheel", (ev) => {
+      if (!cropImg) return;
+      ev.preventDefault();
+      const next = Math.max(1, Math.min(3, cropState.zoom - ev.deltaY * 0.0015));
+      cropState.zoom = Number(next.toFixed(2));
+      cropZoomEl.value = String(cropState.zoom);
+      renderCropper();
+    }, { passive: false });
+
+    cropZoomEl.addEventListener("input", () => {
+      cropState.zoom = parseFloat(cropZoomEl.value) || 1;
+      renderCropper();
+    });
+    cropResetBtn.addEventListener("click", () => {
+      cropState.zoom = 1;
+      cropState.ox = 0;
+      cropState.oy = 0;
+      cropZoomEl.value = "1";
+      renderCropper();
+    });
+
     document.getElementById("f-photo").addEventListener("change", (ev) => {
       const file = ev.target.files[0];
-      if (!file) { photoBase64 = ""; return; }
+      if (!file) {
+        photoBase64 = "";
+        cropImg = null;
+        cropPanel.classList.remove("open");
+        return;
+      }
       if (file.size > 2 * 1024 * 1024) {
         showErr("upload-err", "Photo must be under 2 MB.");
         ev.target.value = "";
         return;
       }
+      showErr("upload-err", "");
       const reader = new FileReader();
       reader.onload = () => {
-        photoBase64 = reader.result;
-        document.getElementById("photo-preview").src = photoBase64;
+        const img = new Image();
+        img.onload = () => {
+          cropImg = img;
+          const minDim = Math.min(img.naturalWidth, img.naturalHeight);
+          cropState = {
+            zoom: 1,
+            ox: 0,
+            oy: 0,
+            baseScale: (CIRCLE_R * 2) / Math.max(1, minDim),
+            dragging: false,
+            px: 0,
+            py: 0,
+          };
+          cropZoomEl.value = "1";
+          cropPanel.classList.add("open");
+          renderCropper();
+        };
+        img.onerror = () => showErr("upload-err", "Could not decode image. Please pick a valid JPG or PNG.");
+        img.src = reader.result;
       };
       reader.readAsDataURL(file);
     });

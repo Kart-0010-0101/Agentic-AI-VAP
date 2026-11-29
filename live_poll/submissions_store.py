@@ -20,14 +20,20 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def compress_avatar(photo_bytes: bytes, max_side: int = 256) -> tuple[bytes, str]:
-    """Validate image magic bytes via Pillow, center-crop square, compress to JPEG (~15-30 KB)."""
+def compress_avatar(photo_bytes: bytes, max_side: int = 384) -> tuple[bytes, str]:
+    """Validate image magic bytes via Pillow, center-crop square, composite alpha cleanly, compress to JPEG (~20-35 KB)."""
     if len(photo_bytes) > 2 * 1024 * 1024:
         raise ValueError("Photo exceeds 2 MB maximum file size.")
     try:
         im = Image.open(io.BytesIO(photo_bytes))
         im.verify()
-        im = Image.open(io.BytesIO(photo_bytes)).convert("RGB")
+        im = Image.open(io.BytesIO(photo_bytes))
+        if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+            rgba = im.convert("RGBA")
+            bg = Image.new("RGBA", rgba.size, (252, 251, 247, 255))
+            im = Image.alpha_composite(bg, rgba).convert("RGB")
+        else:
+            im = im.convert("RGB")
     except Exception as exc:
         raise ValueError("Uploaded file is not a valid JPG or PNG image.") from exc
 
@@ -38,7 +44,7 @@ def compress_avatar(photo_bytes: bytes, max_side: int = 256) -> tuple[bytes, str
         (max_side, max_side), Image.Resampling.LANCZOS
     )
     buf = io.BytesIO()
-    cropped.save(buf, format="JPEG", quality=82, optimize=True)
+    cropped.save(buf, format="JPEG", quality=84, optimize=True)
     jpeg_bytes = buf.getvalue()
     return jpeg_bytes, base64.b64encode(jpeg_bytes).decode("ascii")
 

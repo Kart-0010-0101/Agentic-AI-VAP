@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import sys
+
 import chromadb
 
+DEFAULT_QUERY = "How does a transistor work?"
 
-def run_demo() -> dict:
+
+def run_demo(query: str = DEFAULT_QUERY) -> dict:
     client = chromadb.Client()
     collection = client.get_or_create_collection("day1_semantic_demo")
     collection.upsert(
@@ -17,7 +21,7 @@ def run_demo() -> dict:
         ids=["doc1", "doc2", "doc3"],
     )
     results = collection.query(
-        query_texts=["How does a transistor work?"],
+        query_texts=[query],
         n_results=3,
         include=["documents", "distances"],
     )
@@ -25,7 +29,8 @@ def run_demo() -> dict:
 
 
 if __name__ == "__main__":
-    res = run_demo()
-    print("Query: 'How does a transistor work?'")
+    query = " ".join(sys.argv[1:]).strip() or DEFAULT_QUERY
+    res = run_demo(query)
+    print(f"Query: {query!r}")
     for doc, dist in zip(res["documents"][0], res["distances"][0]):
         print(f"  dist={dist:.3f} | {doc}")

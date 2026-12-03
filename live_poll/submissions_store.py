@@ -175,6 +175,20 @@ class SubmissionsStore:
                     (key, value),
                 )
 
+    def _delete_submission_pg(self, sid: str) -> None:
+        if not self._use_pg:
+            return
+        with self._pg_connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM vap_submissions WHERE submission_id = %s", (sid,))
+
+    def _delete_feedback_pg(self, feedback_id: str) -> None:
+        if not self._use_pg:
+            return
+        with self._pg_connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM vap_feedback WHERE feedback_id = %s", (feedback_id,))
+
     # ---------------- Local JSON Fallback Backend ----------------
     def _json_path(self) -> Path:
         return self.data_dir / "platform_state.json"
@@ -264,6 +278,18 @@ class SubmissionsStore:
                 return None
             rec.update(updates)
             self._persist_submission_pg(rec)
+            self._save_json()
+            return dict(rec)
+
+    def delete_submission(self, sid: str) -> dict[str, Any] | None:
+        with self._lock:
+            rec = self.submissions.pop(sid, None)
+            if not rec:
+                return None
+            usn_key = str(rec.get("usn", "")).upper()
+            if usn_key and self.usn_to_id.get(usn_key) == sid:
+                self.usn_to_id.pop(usn_key, None)
+            self._delete_submission_pg(sid)
             self._save_json()
             return dict(rec)
 
@@ -366,6 +392,16 @@ class SubmissionsStore:
             self._persist_feedback_pg(item)
             self._save_json()
             return item
+
+    def delete_feedback(self, feedback_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            idx = next((i for i, f in enumerate(self.feedback) if f.get("feedback_id") == feedback_id), None)
+            if idx is None:
+                return None
+            removed = self.feedback.pop(idx)
+            self._delete_feedback_pg(feedback_id)
+            self._save_json()
+            return dict(removed)
 
     def feedback_summary(self) -> dict[str, Any]:
         with self._lock:

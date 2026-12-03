@@ -9,6 +9,7 @@ Routes and HTTP Basic Auth roles:
 - Instructor routes (accept instructor ECEKART only):
     /poll, /present, /qr.png, /api/admin,
     /scores, /api/scores, /api/scores.csv, /api/feedback.csv, /api/scores/toggle-certs, /api/scores/regrade,
+    /api/scores/delete, /api/feedback/delete,
     /logs, /logs/<id>, /api/logs, /api/logs/<id>,
     /certificate/winner/<rank>.pdf, /api/backup, /api/restore
 """
@@ -820,6 +821,29 @@ class PollRequestHandler(BaseHTTPRequestHandler):
             self.submissions_store.update_submission_result(sid, {"status": "queued", "status_message": "Re-queued by instructor"})
             q_info = self.eval_runner.enqueue(sid)
             self._send_json(202, {"ok": True, "submission_id": sid, **q_info})
+
+        elif route == "/api/scores/delete":
+            sid = str(data.get("submission_id", "")).strip()
+            if not sid:
+                self._send_json(400, {"error": "submission_id is required."})
+                return
+            deleted = self.submissions_store.delete_submission(sid)
+            if not deleted:
+                self._send_json(404, {"error": "Submission not found."})
+                return
+            self.eval_runner.remove_pending(sid)
+            self._send_json(200, {"ok": True, "deleted_submission_id": sid, "usn": deleted.get("usn", "")})
+
+        elif route == "/api/feedback/delete":
+            fid = str(data.get("feedback_id", "")).strip()
+            if not fid:
+                self._send_json(400, {"error": "feedback_id is required."})
+                return
+            deleted = self.submissions_store.delete_feedback(fid)
+            if not deleted:
+                self._send_json(404, {"error": "Feedback entry not found."})
+                return
+            self._send_json(200, {"ok": True, "deleted_feedback_id": fid})
 
         elif route == "/api/logs/review-defect":
             sid = str(data.get("submission_id", "")).strip()

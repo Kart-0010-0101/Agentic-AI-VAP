@@ -95,6 +95,11 @@ class EvaluationQueueRunner:
                 self._queue.put(submission_id)
         return self.queue_info(submission_id)
 
+    def remove_pending(self, submission_id: str) -> None:
+        with self._lock:
+            if submission_id in self._pending_ids:
+                self._pending_ids.remove(submission_id)
+
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
             try:

@@ -14,6 +14,8 @@
     .btn-navy { background: #1e3a8a; border-color: #1e3a8a; color: #fff; }
     .btn-orange { background: var(--accent); border-color: var(--accent); color: #fff; }
     .btn-green { background: #15803d; border-color: #15803d; color: #fff; }
+    .btn-danger { background: #fff; border-color: #fca5a5; color: #b91c1c; }
+    .btn-danger:hover { background: #b91c1c; border-color: #b91c1c; color: #fff; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 18px; }
     .stat { border: 1px solid var(--border-strong); border-radius: 10px; padding: 14px 16px; background: #fff; }
     .stat .k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 700; }
@@ -141,7 +143,7 @@
       </div>
       <div class="stats" id="fb-avgs"></div>
       <table>
-        <thead><tr><th>Name / USN</th><th>Ratings (Q1..Q5)</th><th>Suggestions</th><th>Time</th></tr></thead>
+        <thead><tr><th>Name / USN</th><th>Ratings (Q1..Q5)</th><th>Suggestions</th><th>Time</th><th>Action</th></tr></thead>
         <tbody id="fb-body"></tbody>
       </table>
     </section>
@@ -248,6 +250,7 @@
               <a class="btn" style="padding:5px 9px;font-size:12px;" href="/logs/${encodeURIComponent(x.submission_id)}">View Logs (${(x.failure_logs||[]).length})</a>
               <button class="btn" style="padding:5px 9px;font-size:12px;" onclick="regrade('${esc(x.submission_id)}')">Regrade</button>
               <a class="btn" style="padding:5px 9px;font-size:12px;" href="/certificate/${encodeURIComponent(x.submission_id)}.pdf" target="_blank">Cert</a>
+              <button class="btn btn-danger" style="padding:5px 9px;font-size:12px;" onclick="deleteSubmission('${esc(x.submission_id)}')">Delete</button>
             </div>
           </td>
         </tr>`;
@@ -262,8 +265,9 @@
       document.getElementById("fb-body").innerHTML = (fb.entries || []).map((f) =>
         `<tr><td><strong>${esc(f.name)}</strong><div style="font-size:12px;color:#64748b;">${esc(f.usn || "")}</div></td>
          <td style="font-family:monospace;">${f.q1_overall}/${f.q2_hands_on}/${f.q3_instructor}/${f.q4_pace}/${f.q5_confidence}</td>
-         <td>${esc(f.suggestions || "—")}</td><td style="font-size:12px;color:#64748b;">${esc(f.created_at || "")}</td></tr>`
-      ).join("") || `<tr><td colspan="4" style="text-align:center;color:#64748b;padding:20px;">No feedback submitted yet.</td></tr>`;
+         <td>${esc(f.suggestions || "—")}</td><td style="font-size:12px;color:#64748b;">${esc(f.created_at || "")}</td>
+         <td><button class="btn btn-danger" style="padding:5px 9px;font-size:12px;" onclick="deleteFeedback('${esc(f.feedback_id || "")}')">Delete</button></td></tr>`
+      ).join("") || `<tr><td colspan="5" style="text-align:center;color:#64748b;padding:20px;">No feedback submitted yet.</td></tr>`;
     }
 
     async function toggleCerts() {
@@ -273,6 +277,39 @@
 
     async function regrade(sid) {
       await fetch("/api/scores/regrade", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ submission_id: sid }) });
+      loadScores();
+    }
+
+    async function deleteSubmission(sid) {
+      const row = ((latestData || {}).leaderboard || []).find((x) => x.submission_id === sid);
+      const label = row ? `${row.name} (${row.usn})` : sid;
+      if (!confirm(`Delete entry for ${label}?\nThis permanently removes it from the leaderboard, logs, and database.`)) return;
+      const r = await fetch("/api/scores/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ submission_id: sid }),
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        alert(err.error || "Failed to delete entry.");
+        return;
+      }
+      loadScores();
+    }
+
+    async function deleteFeedback(fid) {
+      if (!fid) return;
+      if (!confirm("Delete this feedback entry permanently?")) return;
+      const r = await fetch("/api/feedback/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ feedback_id: fid }),
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        alert(err.error || "Failed to delete feedback.");
+        return;
+      }
       loadScores();
     }
 

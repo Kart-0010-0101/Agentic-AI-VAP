@@ -17,6 +17,7 @@ from pathlib import Path
 from PIL import Image
 
 from poll_server import create_server
+from submissions_store import SubmissionsStore
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEST_VAULT_KEY = "Acharya-Eval-Vault-2026"
@@ -114,6 +115,8 @@ def test_live_poll_dual_basic_auth_and_end_to_end(tmp_path: Path):
             ("/certificate/winner/1.pdf", "GET", None),
             ("/api/admin", "POST", {"action": "next"}),
             ("/api/scores/toggle-certs", "POST", {}),
+            ("/api/scores/delete", "POST", {"submission_id": "SUB-TEST"}),
+            ("/api/feedback/delete", "POST", {"feedback_id": "FB-TEST"}),
         ]:
             _expect_http(401, base + path, method=method, payload=payload, auth=STUDENT)
 
@@ -319,6 +322,35 @@ def test_upload_validation_grading_certificates_feedback_logs_and_defects(tmp_pa
         assert st == 200
         st, _, res_restore = _req(base + "/api/restore", "POST", json.loads(backup_bytes), auth=ADMIN)
         assert st == 200 and json.loads(res_restore)["restored_submissions"] == 2
+
+        # 7. Instructor deletes a specific test submission and a feedback entry
+        _expect_http(401, base + "/api/scores/delete", "POST", {"submission_id": sid2}, auth=STUDENT)
+        _expect_http(404, base + "/api/scores/delete", "POST", {"submission_id": "SUB-DOESNOTEXIST"}, auth=ADMIN)
+        st, _, raw_del = _req(base + "/api/scores/delete", "POST", {"submission_id": sid2}, auth=ADMIN)
+        del_payload = json.loads(raw_del)
+        assert st == 200 and del_payload["ok"] is True and del_payload["deleted_submission_id"] == sid2 and del_payload["usn"] == "1AY23EC099"
+
+        _expect_http(404, base + f"/api/logs/{sid2}", auth=ADMIN)
+        _expect_http(404, base + f"/api/submission/{sid2}", auth=STUDENT)
+        _expect_http(404, base + "/api/submission/by-usn/1AY23EC099", auth=STUDENT)
+        st, _, raw_after = _req(base + "/api/scores", auth=ADMIN)
+        after_scores = json.loads(raw_after)
+        assert st == 200 and len(after_scores["leaderboard"]) == 1 and after_scores["leaderboard"][0]["submission_id"] == sid1
+
+        fb_id = json.loads(raw_fb)["feedback"]["feedback_id"]
+        _expect_http(401, base + "/api/feedback/delete", "POST", {"feedback_id": fb_id}, auth=STUDENT)
+        _expect_http(404, base + "/api/feedback/delete", "POST", {"feedback_id": "FB-DOESNOTEXIST"}, auth=ADMIN)
+        st, _, raw_fdel = _req(base + "/api/feedback/delete", "POST", {"feedback_id": fb_id}, auth=ADMIN)
+        assert st == 200 and json.loads(raw_fdel)["deleted_feedback_id"] == fb_id
+        st, _, raw_after2 = _req(base + "/api/scores", auth=ADMIN)
+        assert st == 200 and json.loads(raw_after2)["feedback"]["count"] == 0
+
+        # Reload store from disk to verify deletions persisted
+        reloaded = SubmissionsStore(data_dir=tmp_path / "store", database_url="")
+        assert reloaded.get_submission(sid2) is None
+        assert reloaded.get_submission_by_usn("1AY23EC099") is None
+        assert reloaded.get_submission(sid1) is not None
+        assert reloaded.feedback_summary()["count"] == 0
     finally:
         server.eval_runner.stop()
         server.shutdown()

@@ -569,6 +569,11 @@
           document.getElementById("queue-title").textContent = posText;
           document.getElementById("queue-detail").textContent = d.status_message || "Running AST checks, 15 hidden RAG edge cases, fault injection, and memory tests...";
           setUploadLocked(true, d.status === "queued" ? `Queued (#${d.queue_position})...` : "Evaluating Repo...");
+        } else if (d.status === "collected") {
+          clearInterval(pollTimer);
+          document.getElementById("queue-title").textContent = "Submission Received & Saved!";
+          document.getElementById("queue-detail").textContent = d.status_message || "Your repo & photo are safely saved. Check Tab 3 with your USN once batch grading runs.";
+          setUploadLocked(false, "Re-Upload Improved Repo");
         } else {
           clearInterval(pollTimer);
           qbox.style.display = "none";

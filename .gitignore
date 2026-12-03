@@ -13,4 +13,5 @@ __pycache__/
 poll_state.json
 qr_poll_join.png
 live_poll/data/
+live_poll/.onnx_cache/
 submissions_store.json

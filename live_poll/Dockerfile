@@ -17,10 +17,9 @@ RUN pip install --no-cache-dir \
     "psycopg[binary]>=3.2.0" \
     "pytest>=8.3.0"
 
-# Pre-cache ChromaDB default ONNX embedding model at build time to prevent runtime RAM/network spikes
-RUN python -c "import chromadb; c=chromadb.Client(); col=c.get_or_create_collection('warmup'); col.add(documents=['warmup'], ids=['1']); col.query(query_texts=['warmup'], n_results=1)"
-
 COPY . /app/
-ENV PYTHONUNBUFFERED=1
+# Pre-download & extract ONNX model once into /app/.onnx_cache (zero runtime downloads!)
+RUN python cache_onnx.py
+ENV PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2
 EXPOSE 8765
 CMD ["python", "poll_server.py"]

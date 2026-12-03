@@ -88,6 +88,7 @@ class SubmissionsStore:
         self.usn_to_id: dict[str, str] = {}
         self.feedback: list[dict[str, Any]] = []
         self.certs_released: bool = False
+        self.eval_paused: bool = os.environ.get("EVAL_PAUSED", "").strip().lower() in ("1", "true", "yes")
 
         if self.database_url:
             self._init_pg()
@@ -133,6 +134,10 @@ class SubmissionsStore:
                     cur.execute("SELECT value FROM vap_settings WHERE key = 'certs_released'")
                     row = cur.fetchone()
                     self.certs_released = (row[0] == "true") if row else False
+                    cur.execute("SELECT value FROM vap_settings WHERE key = 'eval_paused'")
+                    prow = cur.fetchone()
+                    if prow is not None:
+                        self.eval_paused = (prow[0] == "true")
             self._use_pg = True
         except Exception:
             self._use_pg = False
@@ -203,6 +208,8 @@ class SubmissionsStore:
             self.usn_to_id = {v["usn"]: k for k, v in self.submissions.items() if "usn" in v}
             self.feedback = raw.get("feedback", [])
             self.certs_released = bool(raw.get("certs_released", False))
+            if "eval_paused" in raw:
+                self.eval_paused = bool(raw["eval_paused"])
         except Exception:
             pass
 
@@ -212,6 +219,7 @@ class SubmissionsStore:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         payload = {
             "certs_released": self.certs_released,
+            "eval_paused": self.eval_paused,
             "submissions": self.submissions,
             "feedback": self.feedback,
         }
@@ -383,6 +391,13 @@ class SubmissionsStore:
             self._persist_setting_pg("certs_released", "true" if self.certs_released else "false")
             self._save_json()
             return self.certs_released
+
+    def set_eval_paused(self, paused: bool) -> bool:
+        with self._lock:
+            self.eval_paused = bool(paused)
+            self._persist_setting_pg("eval_paused", "true" if self.eval_paused else "false")
+            self._save_json()
+            return self.eval_paused
 
     def add_feedback(self, entry: dict[str, Any]) -> dict[str, Any]:
         with self._lock:

@@ -20,6 +20,7 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
+from cache_onnx import ensure_onnx_cached, is_cached as onnx_is_cached
 from evaluator.batch_grade import evaluate_submission
 from evaluator.defect_verifier import verify_peer_defects
 from evaluator.groq_pool import GroqKeyPool
@@ -73,6 +74,7 @@ class EvaluationQueueRunner:
 
         self._queue: queue.Queue[str] = queue.Queue()
         self._lock = threading.Lock()
+        self._exec_lock = threading.Lock()  # Hard mutex: NEVER >1 ChromaDB/Python eval subprocess at once!
         self._pending_ids: list[str] = []
         self._active_id: str | None = None
         self._requeue_after_active: set[str] = set()
@@ -171,7 +173,21 @@ class EvaluationQueueRunner:
                 }
             return {"queue_position": 0, "queue_length": len(self._pending_ids) + (1 if self._active_id else 0), "eta_seconds": 0}
 
-    def enqueue(self, submission_id: str) -> dict[str, Any]:
+    @property
+    def queue_length(self) -> int:
+        with self._lock:
+            return len(self._pending_ids) + (1 if self._active_id else 0)
+
+    def enqueue(self, submission_id: str, *, force: bool = False) -> dict[str, Any]:
+        if self.store.eval_paused and not force:
+            self._safe_update(
+                submission_id,
+                {
+                    "status": "collected",
+                    "status_message": "Upload saved! Live grading is paused — instructor will grade in batch.",
+                },
+            )
+            return {"queue_position": 0, "queue_length": self.queue_length, "eta_seconds": 0}
         with self._lock:
             if submission_id == self._active_id:
                 self._requeue_after_active.add(submission_id)
@@ -179,6 +195,18 @@ class EvaluationQueueRunner:
                 self._pending_ids.append(submission_id)
                 self._queue.put(submission_id)
         return self.queue_info(submission_id)
+
+    def resume_collected(self) -> int:
+        """Re-enqueue all collected/queued submissions in chronological FIFO order when grading resumes."""
+        rows = sorted(self.store.list_leaderboard(), key=lambda r: str(r.get("submitted_at", "")))
+        count = 0
+        for rec in rows:
+            sid = rec.get("submission_id", "")
+            if sid and rec.get("status") in ("collected", "queued"):
+                self._safe_update(sid, {"status": "queued", "status_message": "Queued for automated evaluation"})
+                self.enqueue(sid, force=True)
+                count += 1
+        return count
 
     def remove_pending(self, submission_id: str) -> None:
         with self._lock:
@@ -202,7 +230,18 @@ class EvaluationQueueRunner:
 
             t0 = time.perf_counter()
             try:
-                self._process_one(sid)
+                if self.store.eval_paused:
+                    self._safe_update(
+                        sid,
+                        {
+                            "status": "collected",
+                            "status_message": "Upload saved! Live grading is paused — instructor will grade in batch.",
+                        },
+                    )
+                else:
+                    with self._exec_lock:
+                        self._ensure_onnx_once()
+                        self._process_one(sid)
             except Exception as exc:
                 print(f"[EVAL] UNHANDLED worker error for {sid}: {type(exc).__name__}: {exc}", flush=True)
                 traceback.print_exc()
@@ -219,7 +258,18 @@ class EvaluationQueueRunner:
                             self._pending_ids.append(sid)
                             self._queue.put(sid)
                 gc.collect()
+                time.sleep(0.4)  # Give Linux kernel time to reclaim child pages before next queued repo
                 self._queue.task_done()
+
+    def _ensure_onnx_once(self) -> None:
+        """Ensure all-MiniLM-L6-v2 is extracted once into .onnx_cache (~20 MB RAM, never re-downloaded)."""
+        if self._eval_fn is not None or onnx_is_cached():
+            return
+        try:
+            ensure_onnx_cached()
+            gc.collect()
+        except Exception as exc:
+            print(f"[EVAL] WARN pre-cache ONNX failed (ChromaDB will fallback): {exc}", flush=True)
 
     def _process_one(self, sid: str) -> None:
         rec = self.store.get_submission(sid)
@@ -293,14 +343,16 @@ class EvaluationQueueRunner:
             )
 
     def evaluate_peer_defects(self, reporter_usn: str, partner_source: str, defects: list[dict[str, Any]]) -> dict[str, Any]:
-        """Clone/load partner repo safely, replay submitted adversarial inputs, and credit verified faults."""
-        workspace, is_temp = load_submission(partner_source)
-        try:
-            res = verify_peer_defects(workspace, defects)
-        finally:
-            if is_temp:
-                shutil.rmtree(workspace, ignore_errors=True)
-            gc.collect()
+        """Clone/load partner repo safely under global eval mutex so NEVER >1 ChromaDB subprocess runs at once."""
+        with self._exec_lock:
+            self._ensure_onnx_once()
+            workspace, is_temp = load_submission(partner_source)
+            try:
+                res = verify_peer_defects(workspace, defects)
+            finally:
+                if is_temp:
+                    shutil.rmtree(workspace, ignore_errors=True)
+                gc.collect()
         report = {
             "partner_source": partner_source,
             "submitted_at": _utc_now(),

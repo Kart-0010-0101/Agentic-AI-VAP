@@ -88,6 +88,7 @@
         <a class="btn" href="/logs">All Failure Logs</a>
         <button class="btn btn-orange" onclick="openPodium()">&#127942; Reveal Top-3 Podium</button>
         <button class="btn btn-navy" id="cert-toggle-btn" onclick="toggleCerts()">Certificates: Locked</button>
+        <button class="btn btn-green" id="grading-toggle-btn" onclick="toggleGrading()">Live Grading: ON</button>
         <a class="btn" href="/api/scores.csv">Export Scores CSV</a>
         <a class="btn" href="/api/backup">Backup JSON</a>
         <label class="btn" style="margin:0;">Import Backup<input type="file" id="restore-file" accept=".json" style="display:none;" /></label>
@@ -98,6 +99,7 @@
       <div class="stat"><div class="k">Submissions</div><div class="v" id="st-total">0</div></div>
       <div class="stat"><div class="k">Average Score</div><div class="v" id="st-avg">0</div></div>
       <div class="stat"><div class="k">Avg Eval Time</div><div class="v" id="st-time">0s</div></div>
+      <div class="stat"><div class="k">Eval Queue</div><div class="v" id="st-queue">0</div></div>
       <div class="stat"><div class="k">Storage Backend</div><div class="v" id="st-db" style="font-size:18px;padding-top:5px;">JSON</div></div>
       <div class="stat"><div class="k">Feedback Replies</div><div class="v" id="st-fb">0</div></div>
     </div>
@@ -223,12 +225,17 @@
       document.getElementById("st-total").textContent = rows.length;
       document.getElementById("st-avg").textContent = `${avg}/100`;
       document.getElementById("st-time").textContent = `${d.avg_eval_seconds}s`;
+      document.getElementById("st-queue").textContent = d.queue_length || 0;
       document.getElementById("st-db").textContent = (d.storage_backend || "json").toUpperCase();
       document.getElementById("st-fb").textContent = (d.feedback || {}).count || 0;
 
       const tbtn = document.getElementById("cert-toggle-btn");
       tbtn.textContent = d.certs_released ? "Certificates: UNLOCKED" : "Certificates: LOCKED";
       tbtn.className = "btn " + (d.certs_released ? "btn-green" : "btn-navy");
+
+      const gbtn = document.getElementById("grading-toggle-btn");
+      gbtn.textContent = d.eval_paused ? "Grading: PAUSED (Collect-Only)" : "Live Grading: ON";
+      gbtn.className = "btn " + (d.eval_paused ? "btn-orange" : "btn-green");
 
       const tbody = document.getElementById("board-body");
       tbody.innerHTML = rows.length ? rows.map((x) => {
@@ -272,6 +279,11 @@
 
     async function toggleCerts() {
       await fetch("/api/scores/toggle-certs", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      loadScores();
+    }
+
+    async function toggleGrading() {
+      await fetch("/api/scores/toggle-grading", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       loadScores();
     }
 

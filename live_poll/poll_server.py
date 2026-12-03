@@ -18,11 +18,17 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gc
 import hmac
 import io
 import json
 import mimetypes
 import os
+
+# Keep glibc malloc arenas compact on 512 MB Linux containers before any C extensions load
+os.environ.setdefault("MALLOC_ARENA_MAX", "2")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+
 import re
 import socket
 import sys
@@ -39,9 +45,21 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
-from certificate import generate_certificate_pdf
 from evaluator_runner import EvaluationQueueRunner
 from submissions_store import SubmissionsStore, compress_avatar, compress_screenshot
+
+# Cap concurrent Pillow image decodes so 20+ simultaneous uploads never spike RAM
+_IMG_SEMAPHORE = threading.Semaphore(2)
+
+
+def _generate_cert_pdf_lazy(**kwargs: Any) -> bytes:
+    """Lazy-import reportlab only when a certificate PDF is actually requested (saves ~25-30 MB idle RAM)."""
+    from certificate import generate_certificate_pdf
+
+    try:
+        return generate_certificate_pdf(**kwargs)
+    finally:
+        gc.collect()
 
 # Strict input validation regexes (zero special characters in text fields except GitHub URL)
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z .\-]{1,79}$")
@@ -491,7 +509,7 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                 return
             winner = board[rank - 1]
             photo_raw = base64.b64decode(winner["photo_b64"]) if winner.get("photo_b64") else None
-            pdf = generate_certificate_pdf(
+            pdf = _generate_cert_pdf_lazy(
                 name=winner["name"],
                 usn=winner["usn"],
                 college=winner["college"],
@@ -521,7 +539,7 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(409, {"error": "Evaluation is still in progress. Please wait."})
                 return
             photo_raw = base64.b64decode(rec["photo_b64"]) if rec.get("photo_b64") else None
-            pdf = generate_certificate_pdf(
+            pdf = _generate_cert_pdf_lazy(
                 name=rec["name"],
                 usn=rec["usn"],
                 college=rec["college"],
@@ -550,6 +568,8 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                 200,
                 {
                     "certs_released": self.submissions_store.certs_released,
+                    "eval_paused": self.submissions_store.eval_paused,
+                    "queue_length": self.eval_runner.queue_length,
                     "storage_backend": "postgres" if self.submissions_store._use_pg else "json",
                     "avg_eval_seconds": self.eval_runner.avg_seconds,
                     "leaderboard": board,
@@ -680,8 +700,11 @@ class PollRequestHandler(BaseHTTPRequestHandler):
             if photo_data_url:
                 try:
                     raw_b64 = photo_data_url.split(",", 1)[1] if "," in photo_data_url else photo_data_url
-                    photo_raw = base64.b64decode(raw_b64)
-                    _, photo_b64 = compress_avatar(photo_raw)
+                    with _IMG_SEMAPHORE:
+                        photo_raw = base64.b64decode(raw_b64)
+                        _, photo_b64 = compress_avatar(photo_raw)
+                        del photo_raw
+                        gc.collect()
                 except Exception as exc:
                     self._send_json(400, {"error": f"Invalid photo upload: {exc}"})
                     return
@@ -694,6 +717,7 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                 photo_b64=photo_b64,
             )
             q_info = self.eval_runner.enqueue(rec["submission_id"])
+            rec = self.submissions_store.get_submission(rec["submission_id"]) or rec
             self._send_json(202, _student_view(rec, q_info, self.submissions_store.certs_released))
 
         elif route == "/api/defect-report":
@@ -817,6 +841,15 @@ class PollRequestHandler(BaseHTTPRequestHandler):
             new_state = (not self.submissions_store.certs_released) if released is None else bool(released)
             self.submissions_store.set_certs_released(new_state)
             self._send_json(200, {"ok": True, "certs_released": new_state})
+
+        elif route == "/api/scores/toggle-grading":
+            paused = data.get("paused")
+            new_paused = (not self.submissions_store.eval_paused) if paused is None else bool(paused)
+            self.submissions_store.set_eval_paused(new_paused)
+            resumed = 0
+            if not new_paused:
+                resumed = self.eval_runner.resume_collected()
+            self._send_json(200, {"ok": True, "eval_paused": new_paused, "resumed_count": resumed})
 
         elif route == "/api/scores/regrade":
             sid = str(data.get("submission_id", "")).strip()

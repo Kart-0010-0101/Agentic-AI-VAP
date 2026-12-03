@@ -29,6 +29,8 @@ try:
                 sess_options.inter_op_num_threads = 1
                 sess_options.enable_cpu_mem_arena = False
                 sess_options.enable_mem_pattern = False
+                sess_options.graph_optimization_level = _ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+                sess_options.execution_mode = _ort.ExecutionMode.ORT_SEQUENTIAL
             except Exception:
                 pass
             super().__init__(path_or_bytes, sess_options=sess_options, *args, **kwargs)
@@ -38,12 +40,16 @@ except Exception:
     pass
 
 try:
+    import os as _os
     from pathlib import Path as _Path
     import chromadb as _chromadb
     from chromadb.utils import embedding_functions as _ef
 
     _cls = getattr(_ef, "ONNXMiniLM_L6_V2", None)
     if _cls is not None:
+        _cache_dir = _os.environ.get("VAP_ONNX_CACHE", "").strip()
+        if _cache_dir and (_Path(_cache_dir) / "onnx" / "model.onnx").is_file():
+            _cls.DOWNLOAD_PATH = _Path(_cache_dir)
         _shared_onnx = None
         _orig_new = _cls.__new__
         _orig_init = _cls.__init__
@@ -90,6 +96,10 @@ def _low_cpu_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env.setdefault("MALLOC_ARENA_MAX", "2")
     env.setdefault("ANONYMIZED_TELEMETRY", "False")
     env.setdefault("CHROMA_TELEMETRY", "False")
+    env.setdefault("CHROMA_TELEMETRY_IMPL", "none")
+    default_onnx_cache = Path(__file__).resolve().parent.parent / ".onnx_cache" / "all-MiniLM-L6-v2"
+    if (default_onnx_cache / "onnx" / "model.onnx").is_file():
+        env.setdefault("VAP_ONNX_CACHE", str(default_onnx_cache))
     if extra:
         env.update(extra)
     return env

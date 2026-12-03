@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import gc
 import shutil
 from pathlib import Path
 from typing import Any
@@ -46,12 +47,50 @@ def evaluate_submission(
         pool = groq_pool if groq_pool is not None else (GroqKeyPool() if (use_llm_judge or run_live_probe) else None)
         print(f"[EVAL] {name}: static audit...", flush=True)
         static_res = audit_repository(workspace, vault=vault)
-        print(f"[EVAL] {name}: project1 RAG...", flush=True)
-        rag_res = grade_project1(workspace, vault=vault, pool=pool, run_live_probe=run_live_probe)
-        print(f"[EVAL] {name}: project2 agent/pytest...", flush=True)
-        agent_res = grade_project2(workspace, pool=pool, run_live_probe=run_live_probe)
-        print(f"[EVAL] {name}: fault injection...", flush=True)
-        fault_res = run_fault_injection(workspace)
+        if static_res.get("unmodified_starter_code") and not allow_reference:
+            # Fast-fail unmodified starter code (0/100) without spawning heavy ChromaDB/ONNX subprocesses!
+            print(f"[EVAL] {name}: unmodified starter detected -> fast-fail 0/100 (skipping heavy probes)", flush=True)
+            rag_res = {
+                "ran": False,
+                "idempotent": False,
+                "retrieval_ok": False,
+                "in_domain_passed": 0,
+                "in_domain_total": 10,
+                "ood_passed": 0,
+                "ood_total": 5,
+                "edge_cases_passed": 0,
+                "edge_cases_total": 15,
+                "failure_logs": [],
+            }
+            agent_res = {
+                "ran": False,
+                "trace_valid": False,
+                "cross_session_speedup": False,
+                "recalled_precedents": 0,
+                "run1_steps": 0,
+                "run2_steps": 0,
+                "speedup_pct": 0.0,
+                "live_groq_verified": False,
+                "student_pytest_ok": False,
+                "failure_logs": [],
+            }
+            fault_res = {
+                "recovered_missing_file": False,
+                "quarantined_corrupt_data": False,
+                "handled_malformed_json": False,
+                "blocked_path_traversal": False,
+                "failure_logs": [],
+            }
+        else:
+            print(f"[EVAL] {name}: project1 RAG...", flush=True)
+            rag_res = grade_project1(workspace, vault=vault, pool=pool, run_live_probe=run_live_probe)
+            gc.collect()
+            print(f"[EVAL] {name}: project2 agent/pytest...", flush=True)
+            agent_res = grade_project2(workspace, pool=pool, run_live_probe=run_live_probe)
+            gc.collect()
+            print(f"[EVAL] {name}: fault injection...", flush=True)
+            fault_res = run_fault_injection(workspace)
+            gc.collect()
         score = compute_score(static_res, rag_res, agent_res, fault_res, allow_reference=allow_reference)
 
         telemetry = build_sanitized_telemetry(static_res, rag_res, agent_res, fault_res, score)

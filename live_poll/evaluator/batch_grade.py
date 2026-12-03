@@ -40,13 +40,17 @@ def evaluate_submission(
 ) -> dict[str, Any]:
     workspace, is_temp = load_submission(source)
     name = student_name or Path(str(source).rstrip("/\\")).name
-    vault, vault_logs = _try_load_vault(vault_path=vault_path, vault_key=vault_key)
-    pool = groq_pool if groq_pool is not None else (GroqKeyPool() if (use_llm_judge or run_live_probe) else None)
 
     try:
+        vault, vault_logs = _try_load_vault(vault_path=vault_path, vault_key=vault_key)
+        pool = groq_pool if groq_pool is not None else (GroqKeyPool() if (use_llm_judge or run_live_probe) else None)
+        print(f"[EVAL] {name}: static audit...", flush=True)
         static_res = audit_repository(workspace, vault=vault)
+        print(f"[EVAL] {name}: project1 RAG...", flush=True)
         rag_res = grade_project1(workspace, vault=vault, pool=pool, run_live_probe=run_live_probe)
+        print(f"[EVAL] {name}: project2 agent/pytest...", flush=True)
         agent_res = grade_project2(workspace, pool=pool, run_live_probe=run_live_probe)
+        print(f"[EVAL] {name}: fault injection...", flush=True)
         fault_res = run_fault_injection(workspace)
         score = compute_score(static_res, rag_res, agent_res, fault_res, allow_reference=allow_reference)
 

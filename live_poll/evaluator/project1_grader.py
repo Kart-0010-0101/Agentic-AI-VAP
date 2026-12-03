@@ -2,18 +2,84 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from evaluator.groq_pool import GroqKeyPool
 
+_SITECUSTOMIZE_CODE = r"""
+# Render Free 512 MB RAM guard: load ONNXMiniLM_L6_V2 once per subprocess and
+# disable ONNX Runtime's unbounded CPU memory arena.
+try:
+    import onnxruntime as _ort
+    _orig_sess = _ort.InferenceSession
+
+    class _LowMemInferenceSession(_orig_sess):
+        def __init__(self, path_or_bytes, sess_options=None, *args, **kwargs):
+            if sess_options is None:
+                sess_options = _ort.SessionOptions()
+            try:
+                sess_options.intra_op_num_threads = 1
+                sess_options.inter_op_num_threads = 1
+                sess_options.enable_cpu_mem_arena = False
+                sess_options.enable_mem_pattern = False
+            except Exception:
+                pass
+            super().__init__(path_or_bytes, sess_options=sess_options, *args, **kwargs)
+
+    _ort.InferenceSession = _LowMemInferenceSession
+except Exception:
+    pass
+
+try:
+    from pathlib import Path as _Path
+    import chromadb as _chromadb
+    from chromadb.utils import embedding_functions as _ef
+
+    _cls = getattr(_ef, "ONNXMiniLM_L6_V2", None)
+    if _cls is not None:
+        _shared_onnx = None
+        _orig_new = _cls.__new__
+        _orig_init = _cls.__init__
+
+        def _cached_new(cls, *args, **kwargs):
+            global _shared_onnx
+            if _shared_onnx is None:
+                _shared_onnx = _orig_new(cls)
+            return _shared_onnx
+
+        def _cached_init(self, *args, **kwargs):
+            if getattr(self, "_vap_onnx_inited", False):
+                return
+            _orig_init(self, *args, **kwargs)
+            self._vap_onnx_inited = True
+
+        _cls.__new__ = _cached_new
+        _cls.__init__ = _cached_init
+
+    _orig_persistent = _chromadb.PersistentClient
+    _client_cache = {}
+
+    def _cached_persistent(path="./chroma", *args, **kwargs):
+        key = str(_Path(path).resolve())
+        if key not in _client_cache:
+            _client_cache[key] = _orig_persistent(path=path, *args, **kwargs)
+        return _client_cache[key]
+
+    _chromadb.PersistentClient = _cached_persistent
+except Exception:
+    pass
+"""
+
 
 def _low_cpu_env(extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Prevent ONNX Runtime thread oversubscription on 0.1-vCPU containers like Render Free."""
+    """Prevent ONNX Runtime thread/arena memory oversubscription on 0.1-vCPU / 512 MB Render Free containers."""
     env = dict(os.environ)
     env.setdefault("OMP_NUM_THREADS", "1")
     env.setdefault("OPENBLAS_NUM_THREADS", "1")
@@ -21,9 +87,25 @@ def _low_cpu_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     env.setdefault("ORT_INTRA_OP_NUM_THREADS", "1")
     env.setdefault("ORT_INTER_OP_NUM_THREADS", "1")
     env.setdefault("TOKENIZERS_PARALLELISM", "false")
+    env.setdefault("MALLOC_ARENA_MAX", "2")
+    env.setdefault("ANONYMIZED_TELEMETRY", "False")
+    env.setdefault("CHROMA_TELEMETRY", "False")
     if extra:
         env.update(extra)
     return env
+
+
+@contextlib.contextmanager
+def low_ram_subprocess_env(repo_dir: Path, extra: dict[str, str] | None = None) -> Iterator[dict[str, str]]:
+    """Inject sitecustomize.py into subprocess PYTHONPATH to cap ONNX/ChromaDB RAM inside 512 MB."""
+    with tempfile.TemporaryDirectory(prefix="vap_site_", ignore_cleanup_errors=True) as site_dir:
+        (Path(site_dir) / "sitecustomize.py").write_text(_SITECUSTOMIZE_CODE, encoding="utf-8")
+        prev_pp = os.environ.get("PYTHONPATH", "")
+        pp = f"{site_dir}{os.pathsep}{repo_dir}" + (f"{os.pathsep}{prev_pp}" if prev_pp else "")
+        merged = {"PYTHONPATH": pp}
+        if extra:
+            merged.update(extra)
+        yield _low_cpu_env(merged)
 
 
 def grade_project1(
@@ -74,31 +156,6 @@ def grade_project1(
     probe = r"""
 import json, os, sys, tempfile
 from pathlib import Path
-
-# Cache ChromaDB DefaultEmbeddingFunction & PersistentClient within this isolated probe
-# so the 80 MB ONNX embedder loads ONCE instead of 17 times on 0.1-vCPU Render Free!
-import chromadb
-from chromadb.utils import embedding_functions as _ef
-
-_orig_ef_cls = getattr(_ef, "ONNXMiniLM_L6_V2", None)
-if _orig_ef_cls is not None:
-    _shared_onnx = None
-    _orig_new = _orig_ef_cls.__new__
-    def _cached_onnx_new(cls, *args, **kwargs):
-        global _shared_onnx
-        if _shared_onnx is None:
-            _shared_onnx = _orig_new(cls)
-        return _shared_onnx
-    _orig_ef_cls.__new__ = _cached_onnx_new
-
-_orig_persistent = chromadb.PersistentClient
-_client_cache = {}
-def _cached_persistent(path="./chroma", *args, **kwargs):
-    key = str(Path(path).resolve())
-    if key not in _client_cache:
-        _client_cache[key] = _orig_persistent(path=path, *args, **kwargs)
-    return _client_cache[key]
-chromadb.PersistentClient = _cached_persistent
 
 import ingest, query
 
@@ -207,15 +264,16 @@ with tempfile.TemporaryDirectory(prefix="rag_probe_", ignore_cleanup_errors=True
     })
     extra_env = {"GROQ_API_KEY": live_key} if live_key else None
     try:
-        res = subprocess.run(
-            [sys.executable, "-c", probe],
-            cwd=repo_dir,
-            env=_low_cpu_env(extra_env),
-            input=stdin_data,
-            capture_output=True,
-            text=True,
-            timeout=240,
-        )
+        with low_ram_subprocess_env(repo_dir, extra_env) as env:
+            res = subprocess.run(
+                [sys.executable, "-c", probe],
+                cwd=repo_dir,
+                env=env,
+                input=stdin_data,
+                capture_output=True,
+                text=True,
+                timeout=150,
+            )
     except subprocess.TimeoutExpired:
         return {
             "ran": True,
@@ -228,7 +286,7 @@ with tempfile.TemporaryDirectory(prefix="rag_probe_", ignore_cleanup_errors=True
             "ood_total": len(ood_cases),
             "edge_cases_passed": 0,
             "edge_cases_total": len(in_domain) + len(ood_cases),
-            "failure_logs": [{"stage": "rag", "check": "timeout", "detail": "RAG probe exceeded 240s timeout"}],
+            "failure_logs": [{"stage": "rag", "check": "timeout", "detail": "RAG probe exceeded 150s timeout"}],
         }
 
     if res.returncode != 0:

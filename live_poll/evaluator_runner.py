@@ -7,8 +7,10 @@ import os
 import queue
 import shutil
 import sys
+import tempfile
 import threading
 import time
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,23 @@ VAULT_PATH = _THIS_DIR / "evaluator" / "hidden_cases.enc"
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+_TEMP_PREFIXES = ("vap_eval_", "rag_probe_", "agent_probe_", "fault_probe_", "live_probe_", "vap_pyt_", "vap_site_")
+
+
+def _cleanup_stale_temp_dirs() -> int:
+    """Remove orphan temp folders left in /tmp after prior OOM kills or restarts."""
+    tmp_root = Path(tempfile.gettempdir())
+    removed = 0
+    try:
+        for entry in tmp_root.iterdir():
+            if entry.is_dir() and entry.name.startswith(_TEMP_PREFIXES):
+                shutil.rmtree(entry, ignore_errors=True)
+                removed += 1
+    except Exception:
+        pass
+    return removed
 
 
 class EvaluationQueueRunner:
@@ -56,10 +75,74 @@ class EvaluationQueueRunner:
         self._lock = threading.Lock()
         self._pending_ids: list[str] = []
         self._active_id: str | None = None
+        self._requeue_after_active: set[str] = set()
         self._durations: list[float] = [18.0]  # rolling average seconds per repo
         self._stop_event = threading.Event()
+
+        cleaned = _cleanup_stale_temp_dirs()
+        if cleaned:
+            print(f"[EVAL] Cleaned {cleaned} orphan temp dir(s) on startup", flush=True)
+        self._recover_interrupted()
+
         self._worker = threading.Thread(target=self._run_loop, name="vap-eval-worker", daemon=True)
         self._worker.start()
+
+    def _safe_update(self, sid: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        """Persist submission status with retries so transient Postgres blips never kill the worker."""
+        for attempt in range(3):
+            try:
+                return self.store.update_submission_result(sid, updates)
+            except Exception as exc:
+                print(f"[EVAL] WARN store update failed for {sid} (try {attempt + 1}/3): {type(exc).__name__}: {exc}", flush=True)
+                time.sleep(0.5 * (attempt + 1))
+        return None
+
+    def _recover_interrupted(self) -> None:
+        """Re-enqueue queued/evaluating rows after server restart while breaking OOM poison-pill loops."""
+        rows = sorted(self.store.list_leaderboard(), key=lambda r: str(r.get("submitted_at", "")))
+        recovered = 0
+        aborted = 0
+        for rec in rows:
+            sid = rec.get("submission_id", "")
+            status = rec.get("status", "")
+            if not sid:
+                continue
+            if status == "evaluating":
+                attempts = int(rec.get("eval_attempts", 0))
+                if attempts >= 2:
+                    msg = (
+                        "Aborted after repeated container restarts (Render 512 MB RAM limit). "
+                        "Use the local batch clone script on /logs to grade locally, or click Regrade."
+                    )
+                    logs = list(rec.get("failure_logs", []))
+                    logs.append({
+                        "stage": "runner",
+                        "check": "oom_guard",
+                        "detail": f"Interrupted {attempts} times mid-evaluation (Render container restart / OOM).",
+                    })
+                    self._safe_update(
+                        sid,
+                        {
+                            "status": "failed",
+                            "status_message": "Aborted after repeated restarts (memory limit)",
+                            "total_score": 0,
+                            "grade": "FAIL",
+                            "deductions": [msg],
+                            "failure_logs": logs,
+                            "evaluated_at": _utc_now(),
+                        },
+                    )
+                    aborted += 1
+                    print(f"[EVAL] OOM-GUARD marked {sid} ({rec.get('usn')}) failed after {attempts} interrupted attempts", flush=True)
+                else:
+                    self._safe_update(sid, {"status": "queued", "status_message": "Recovered after server restart; re-queued"})
+                    self.enqueue(sid)
+                    recovered += 1
+            elif status == "queued":
+                self.enqueue(sid)
+                recovered += 1
+        if recovered or aborted:
+            print(f"[EVAL] Startup recovery: re-queued={recovered}, aborted_oom_loop={aborted}", flush=True)
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -90,7 +173,9 @@ class EvaluationQueueRunner:
 
     def enqueue(self, submission_id: str) -> dict[str, Any]:
         with self._lock:
-            if submission_id != self._active_id and submission_id not in self._pending_ids:
+            if submission_id == self._active_id:
+                self._requeue_after_active.add(submission_id)
+            elif submission_id not in self._pending_ids:
                 self._pending_ids.append(submission_id)
                 self._queue.put(submission_id)
         return self.queue_info(submission_id)
@@ -99,6 +184,7 @@ class EvaluationQueueRunner:
         with self._lock:
             if submission_id in self._pending_ids:
                 self._pending_ids.remove(submission_id)
+            self._requeue_after_active.discard(submission_id)
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -117,6 +203,9 @@ class EvaluationQueueRunner:
             t0 = time.perf_counter()
             try:
                 self._process_one(sid)
+            except Exception as exc:
+                print(f"[EVAL] UNHANDLED worker error for {sid}: {type(exc).__name__}: {exc}", flush=True)
+                traceback.print_exc()
             finally:
                 elapsed = max(2.0, time.perf_counter() - t0)
                 with self._lock:
@@ -124,6 +213,11 @@ class EvaluationQueueRunner:
                     self._durations.append(elapsed)
                     if len(self._durations) > 20:
                         self._durations = self._durations[-20:]
+                    if sid in self._requeue_after_active:
+                        self._requeue_after_active.discard(sid)
+                        if sid not in self._pending_ids and not self._stop_event.is_set():
+                            self._pending_ids.append(sid)
+                            self._queue.put(sid)
                 gc.collect()
                 self._queue.task_done()
 
@@ -131,7 +225,18 @@ class EvaluationQueueRunner:
         rec = self.store.get_submission(sid)
         if not rec:
             return
-        self.store.update_submission_result(sid, {"status": "evaluating", "status_message": "Cloning repository and running automated evaluation..."})
+        attempts = int(rec.get("eval_attempts", 0)) + 1
+        usn = rec.get("usn", sid)
+        print(f"[EVAL] START {sid} ({usn}) attempt=#{attempts} repo={rec.get('repo_url')}", flush=True)
+        self._safe_update(
+            sid,
+            {
+                "status": "evaluating",
+                "status_message": "Cloning repository and running automated evaluation...",
+                "eval_attempts": attempts,
+            },
+        )
+        t0 = time.perf_counter()
         try:
             if self._eval_fn is not None:
                 res = self._eval_fn(rec["repo_url"], rec["usn"])
@@ -149,7 +254,7 @@ class EvaluationQueueRunner:
             sc = res["score"]
             static_res = res.get("static", {})
             agent_res = res.get("agent", {})
-            self.store.update_submission_result(
+            self._safe_update(
                 sid,
                 {
                     "status": "completed",
@@ -168,8 +273,13 @@ class EvaluationQueueRunner:
                     "evaluated_at": _utc_now(),
                 },
             )
+            print(
+                f"[EVAL] DONE {sid} ({usn}) score={sc.get('total_score', 0)}/100 in {time.perf_counter() - t0:.1f}s",
+                flush=True,
+            )
         except Exception as exc:
-            self.store.update_submission_result(
+            print(f"[EVAL] ERROR {sid} ({usn}) after {time.perf_counter() - t0:.1f}s: {type(exc).__name__}: {exc}", flush=True)
+            self._safe_update(
                 sid,
                 {
                     "status": "failed",

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from evaluator_runner import EvaluationQueueRunner
 from poll_server import create_server
 from submissions_store import SubmissionsStore
 
@@ -355,3 +356,56 @@ def test_upload_validation_grading_certificates_feedback_logs_and_defects(tmp_pa
         server.eval_runner.stop()
         server.shutdown()
         server.server_close()
+
+
+def test_startup_recovery_oom_guard_and_active_requeue(tmp_path: Path):
+    """Verify interrupted rows recover on restart, OOM poison-pills fail cleanly, and active resubmissions re-run."""
+    store = SubmissionsStore(data_dir=tmp_path / "rec", database_url="")
+    s_queued = store.upsert_submission(name="Queued Student", usn="1AY23EC101", college="AIT", repo_url="https://github.com/a/b", photo_b64="")
+    s_interrupted = store.upsert_submission(name="Interrupted Student", usn="1AY23EC102", college="AIT", repo_url="https://github.com/a/c", photo_b64="")
+    s_oom = store.upsert_submission(name="OOM Student", usn="1AY23EC103", college="AIT", repo_url="https://github.com/a/d", photo_b64="")
+
+    store.update_submission_result(s_interrupted["submission_id"], {"status": "evaluating", "eval_attempts": 1})
+    store.update_submission_result(s_oom["submission_id"], {"status": "evaluating", "eval_attempts": 2})
+
+    calls: list[str] = []
+    gate = threading.Event()
+    started_first = threading.Event()
+
+    def _fake_eval(repo_url: str, usn: str) -> dict:
+        calls.append(usn)
+        if usn == "1AY23EC101" and calls.count("1AY23EC101") == 1:
+            started_first.set()
+            gate.wait(timeout=5)
+        return {
+            "score": {"total_score": 88, "grade": "A", "edge_cases_passed": 14, "edge_cases_total": 15, "breakdown": {}, "deductions": []},
+            "static": {"custom_tool_count": 1, "unmodified_starter_code": False},
+            "agent": {"speedup_pct": 50.0},
+            "llm_judge": {},
+            "failure_logs": [],
+        }
+
+    # Simulate fresh process restart loading from disk
+    reloaded = SubmissionsStore(data_dir=tmp_path / "rec", database_url="")
+    runner = EvaluationQueueRunner(reloaded, use_llm_judge=False, run_live_probe=False, eval_fn=_fake_eval)
+    try:
+        # While 1AY23EC101 is actively running, resubmit it and verify it runs a second time after finishing
+        assert started_first.wait(timeout=5)
+        runner.enqueue(s_queued["submission_id"])
+        gate.set()
+
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            r1 = reloaded.get_submission(s_queued["submission_id"])
+            r2 = reloaded.get_submission(s_interrupted["submission_id"])
+            if r1 and r2 and r1["status"] == "completed" and r2["status"] == "completed" and calls.count("1AY23EC101") == 2:
+                break
+            time.sleep(0.1)
+
+        r_oom = reloaded.get_submission(s_oom["submission_id"])
+        assert r_oom is not None and r_oom["status"] == "failed"
+        assert "1AY23EC103" not in calls  # Poison-pill was NOT re-executed
+        assert calls.count("1AY23EC101") == 2
+        assert calls.count("1AY23EC102") == 1
+    finally:
+        runner.stop()

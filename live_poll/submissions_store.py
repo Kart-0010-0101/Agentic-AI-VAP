@@ -98,7 +98,7 @@ class SubmissionsStore:
     def _pg_connect(self):
         import psycopg
 
-        return psycopg.connect(self.database_url, autocommit=True)
+        return psycopg.connect(self.database_url, autocommit=True, connect_timeout=10)
 
     def _init_pg(self) -> None:
         try:
@@ -243,6 +243,7 @@ class SubmissionsStore:
                 "photo_b64": photo_b64 or (prev or {}).get("photo_b64", ""),
                 "status": "queued",
                 "status_message": "Queued for automated evaluation",
+                "eval_attempts": 0,
                 "total_score": 0,
                 "grade": "PENDING",
                 "edge_cases_passed": 0,

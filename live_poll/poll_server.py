@@ -373,7 +373,10 @@ class PollRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _send_bytes(
         self,
@@ -389,7 +392,10 @@ class PollRequestHandler(BaseHTTPRequestHandler):
         for k, v in (extra_headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _send_json(self, status: int, payload: Any) -> None:
         self._send_bytes(status, "application/json; charset=utf-8", json.dumps(payload).encode("utf-8"))
@@ -818,7 +824,10 @@ class PollRequestHandler(BaseHTTPRequestHandler):
             if not rec:
                 self._send_json(404, {"error": "Submission not found."})
                 return
-            self.submissions_store.update_submission_result(sid, {"status": "queued", "status_message": "Re-queued by instructor"})
+            self.submissions_store.update_submission_result(
+                sid,
+                {"status": "queued", "status_message": "Re-queued by instructor", "eval_attempts": 0},
+            )
             q_info = self.eval_runner.enqueue(sid)
             self._send_json(202, {"ok": True, "submission_id": sid, **q_info})
 
@@ -953,12 +962,15 @@ def main() -> None:
 
     sf = Path(args.state_file) if args.state_file else None
     server, store, _ = create_server(args.host, args.port, args.public_url, sf)
-    print(f"Student Poll   : {store.join_url}")
-    print(f"Student Upload : http://127.0.0.1:{args.port}/upload (ECE / december30)")
-    print(f"Feedback Form  : http://127.0.0.1:{args.port}/feedback (ECE / december30)")
-    print(f"Leaderboard    : http://127.0.0.1:{args.port}/scores (ECEKART)")
-    print(f"Failure Logs   : http://127.0.0.1:{args.port}/logs (ECEKART)")
-    print("Press Ctrl+C to stop server.")
+    backend = "postgres" if server.submissions_store._use_pg else "json"  # type: ignore[attr-defined]
+    sub_count = len(server.submissions_store.submissions)  # type: ignore[attr-defined]
+    print(f"Storage Backend: {backend} ({sub_count} submissions loaded)", flush=True)
+    print(f"Student Poll   : {store.join_url}", flush=True)
+    print(f"Student Upload : http://127.0.0.1:{args.port}/upload (ECE / december30)", flush=True)
+    print(f"Feedback Form  : http://127.0.0.1:{args.port}/feedback (ECE / december30)", flush=True)
+    print(f"Leaderboard    : http://127.0.0.1:{args.port}/scores (ECEKART)", flush=True)
+    print(f"Failure Logs   : http://127.0.0.1:{args.port}/logs (ECEKART)", flush=True)
+    print("Press Ctrl+C to stop server.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

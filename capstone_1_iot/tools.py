@@ -221,14 +221,52 @@ def read_sensor_log(workdir: Path, filepath: str) -> dict:
         }
 
 
-def query_specs(workdir: Path, query_text: str) -> dict:
+def query_specs(
+    workdir: Path,
+    query_text: str,
+    top_k: int = 3,
+    max_distance: float = 1.65,
+) -> dict:
+    """Query indexed hardware specifications from ChromaDB with metadata citations and distance filtering."""
     try:
+        if not isinstance(query_text, str):
+            return {"ok": False, "error": "ValueError", "detail": "'query_text' must be a string."}
+        if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0:
+            return {"ok": False, "error": "ValueError", "detail": "'top_k' must be a positive integer."}
+        max_dist = _parse_finite_number(max_distance, "max_distance")
+        if max_dist <= 0:
+            return {"ok": False, "error": "ValueError", "detail": "'max_distance' must be positive."}
+
+        clean_query = query_text.strip()
+        if not clean_query:
+            return {"ok": True, "query": query_text, "hits": []}
+
         client = chromadb.PersistentClient(path=str(workdir / "capstone_memory"))
         col = client.get_or_create_collection("iot_specs")
-        if col.count() == 0:
-            return {"ok": True, "hits": []}
-        res = col.query(query_texts=[query_text], n_results=min(2, col.count()), include=["documents", "distances"])
-        return {"ok": True, "hits": [{"text": d, "distance": round(float(dist), 4)} for d, dist in zip(res["documents"][0], res["distances"][0])]}
+        total = col.count()
+        if total == 0:
+            return {"ok": True, "query": clean_query, "hits": []}
+
+        res = col.query(
+            query_texts=[clean_query],
+            n_results=min(top_k, total),
+            include=["documents", "metadatas", "distances"],
+        )
+        docs = res.get("documents", [[]])[0]
+        metas = res.get("metadatas", [[]])[0]
+        dists = res.get("distances", [[]])[0]
+        hits = []
+        for doc, meta, dist in zip(docs, metas, dists):
+            dist_val = float(dist)
+            if dist_val <= max_dist:
+                meta_dict = meta if isinstance(meta, dict) else {}
+                hits.append({
+                    "source": meta_dict.get("source", "unknown"),
+                    "section": meta_dict.get("section", ""),
+                    "distance": round(dist_val, 4),
+                    "text": doc,
+                })
+        return {"ok": True, "query": clean_query, "hits": hits}
     except Exception as exc:
         return {"ok": False, "error": type(exc).__name__, "detail": str(exc)}
 

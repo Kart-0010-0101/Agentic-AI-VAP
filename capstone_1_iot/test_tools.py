@@ -8,10 +8,12 @@ from pathlib import Path
 import math
 import pytest
 from capstone_1_iot.agent import run_agent
+from capstone_1_iot.ingest import ingest_domain_kb
 from capstone_1_iot.tools import (
     TOOL_REGISTRY,
     compute_mosfet_power_loss,
     list_dir,
+    query_specs,
     rank_maintenance_priority,
     read_telemetry,
     write_report,
@@ -208,3 +210,50 @@ def test_write_report_rejects_path_traversal(tmp_path: Path):
     result = write_report(tmp_path, "../outside.txt", "should not be written")
     assert result["ok"] is False
     assert result["error"] == "PermissionError"
+
+
+def test_rag_ingest_is_idempotent_and_retrieves_citations(tmp_path: Path):
+    data_dir = Path(__file__).resolve().parent / "data"
+    db_dir = tmp_path / "capstone_memory"
+
+    count_1 = ingest_domain_kb(data_dir=data_dir, db_dir=db_dir)
+    count_2 = ingest_domain_kb(data_dir=data_dir, db_dir=db_dir)
+    assert count_1 >= 8
+    assert count_2 == count_1
+
+    mosfet_res = query_specs(tmp_path, "IRF540N maximum Vds and enclosure temperature")
+    assert mosfet_res["ok"] is True
+    assert len(mosfet_res["hits"]) >= 1
+    assert all("source" in h and "distance" in h and "text" in h for h in mosfet_res["hits"])
+
+    tvs_res = query_specs(tmp_path, "TVS diode clamp inductive ringing heatsink RthetaJA derating")
+    assert tvs_res["ok"] is True
+    assert len(tvs_res["hits"]) >= 1
+    assert any(h["source"] == "tvs_heatsink_derating.md" for h in tvs_res["hits"])
+
+
+def test_query_specs_handles_empty_offtopic_and_invalid_queries(tmp_path: Path):
+    # Empty DB
+    assert query_specs(tmp_path, "IRF540N") == {"ok": True, "query": "IRF540N", "hits": []}
+
+    # Empty / whitespace query
+    assert query_specs(tmp_path, "   ")["hits"] == []
+
+    # Invalid non-string query
+    bad = query_specs(tmp_path, None)  # type: ignore[arg-type]
+    assert bad["ok"] is False
+    assert bad["error"] == "ValueError"
+
+    # Off-topic query filtered out by distance threshold
+    ingest_domain_kb(data_dir=Path(__file__).resolve().parent / "data", db_dir=tmp_path / "capstone_memory")
+    offtopic = query_specs(tmp_path, "strawberry chocolate cake baking recipe", max_distance=1.25)
+    assert offtopic["ok"] is True
+    assert offtopic["hits"] == []
+
+
+def test_expanded_fleet_telemetry_has_ten_plus_records():
+    capstone_dir = Path(__file__).resolve().parent
+    res = read_telemetry(capstone_dir, "data/fleet_telemetry.json")
+    assert res["ok"] is True
+    assert len(res["records"]) >= 10
+    assert len(res["quarantined"]) == 0

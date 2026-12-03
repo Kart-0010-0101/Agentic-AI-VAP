@@ -22,6 +22,27 @@ except ImportError:
 DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
 
 
+def _compact_trace_for_llm(trace: list[dict]) -> list[dict]:
+    """Summarize large record lists in tool observations before sending to the LLM."""
+    compacted: list[dict] = []
+    for entry in trace[-5:]:
+        obs = entry.get("observation")
+        if isinstance(obs, dict) and isinstance(obs.get("records"), list) and len(obs["records"]) > 25:
+            records = obs["records"]
+            anomalies = [r for r in records if isinstance(r, dict) and r.get("status") != "ok"]
+            summary = {
+                "total_records": len(records),
+                "anomaly_count": len(anomalies),
+                "anomalies_sample": anomalies[:30],
+            }
+            new_obs = {k: v for k, v in obs.items() if k != "records"}
+            new_obs["records_summary"] = summary
+            compacted.append({**entry, "observation": new_obs})
+        else:
+            compacted.append(entry)
+    return compacted
+
+
 def _llm_decide(goal: str, trace: list[dict], precedents: list[dict]) -> dict:
     load_dotenv()
     key = os.environ.get("GROQ_API_KEY", "").strip()
@@ -36,15 +57,15 @@ def _llm_decide(goal: str, trace: list[dict], precedents: list[dict]) -> dict:
                 "content": (
                     "Output ONLY a single raw JSON object starting with '{' and ending with '}'. "
                     "Never write text outside JSON. "
-                    'Schema: {"thought": "...", "tool": "list_dir|read_telemetry|query_specs|write_report|FINAL_ANSWER", "args": {...}}. '
-                    "Tools: list_dir(directory), read_telemetry(filepath), query_specs(query_text), write_report(filepath, content), FINAL_ANSWER(). "
-                    "Use relative workspace paths (e.g. 'data', 'out/iot_report.md') and keep report under 150 words."
+                    'Schema: {"thought": "...", "tool": "list_dir|read_telemetry|read_sensor_log|query_specs|compute_mosfet_power_loss|rank_maintenance_priority|write_report|FINAL_ANSWER", "args": {...}}. '
+                    "Tools: list_dir(directory), read_telemetry(filepath), read_sensor_log(filepath), query_specs(query_text), compute_mosfet_power_loss(id_a, rds_ohm, ta_c, r_theta_ja), rank_maintenance_priority(records), write_report(filepath, content), FINAL_ANSWER(). "
+                    "Use relative workspace paths (e.g. 'data', 'out/iot_report.md') and keep report concise."
                 ),
             },
-            {"role": "user", "content": json.dumps({"goal": goal, "precedents": precedents, "trace": trace[-5:]})},
+            {"role": "user", "content": json.dumps({"goal": goal, "precedents": precedents, "trace": _compact_trace_for_llm(trace)})},
         ],
         "temperature": 0.1,
-        "max_tokens": 550,
+        "max_tokens": 900,
         "response_format": {"type": "json_object"},
     }
     if "qwen" in model.lower():
@@ -166,6 +187,20 @@ def _mock_decide(step: int, trace: list[dict], precedents: list[dict], telemetry
             f"| {index} | {node} | {bus_text} | {temp_text} | {status} | {result}: {note_text} |"
         )
 
+    specs_obs = next(
+        (
+            r["observation"]
+            for r in reversed(trace)
+            if r["tool"] == "query_specs" and r["observation"].get("ok")
+        ),
+        {},
+    )
+    spec_hits = specs_obs.get("hits", [])
+    spec_lines = [
+        f"- [{h.get('source', 'unknown')}] (dist={h.get('distance', 'N/A')}): {h.get('text', '')}"
+        for h in spec_hits
+    ] or ["- No matching hardware specification hits retrieved."]
+
     report = (
         "# ESP32 Fleet Audit Report\n\n"
         "## Summary\n\n"
@@ -176,6 +211,9 @@ def _mock_decide(step: int, trace: list[dict], precedents: list[dict], telemetry
         f"- Readings requiring review: **{review}**\n"
         f"- Readings below the 18 V reference: **{low_bus_review}**\n"
         "- VDS assessment: **Unavailable; source dataset has no VDS measurements.**\n\n"
+        "## Hardware Spec References (RAG)\n\n"
+        + "\n".join(spec_lines)
+        + "\n\n"
         "## Important data-quality note\n\n"
         "The source readings are around 4.9 V, while the supplied hardware "
         "specification describes a 24 V industrial rail. Confirm the sensor "

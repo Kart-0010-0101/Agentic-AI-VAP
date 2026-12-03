@@ -88,7 +88,15 @@ class SubmissionsStore:
         self.usn_to_id: dict[str, str] = {}
         self.feedback: list[dict[str, Any]] = []
         self.certs_released: bool = False
-        self.eval_paused: bool = os.environ.get("EVAL_PAUSED", "").strip().lower() in ("1", "true", "yes")
+        # Default to Collect-Only mode on Render Free (512 MB RAM) so ChromaDB+ONNX never OOM-kills the web server;
+        # instructor can toggle Live Grading ON from /scores or set EVAL_PAUSED=false, or batch-grade locally & auto-sync!
+        env_paused = os.environ.get("EVAL_PAUSED", "").strip().lower()
+        if env_paused in ("1", "true", "yes"):
+            self.eval_paused = True
+        elif env_paused in ("0", "false", "no"):
+            self.eval_paused = False
+        else:
+            self.eval_paused = bool(os.environ.get("RENDER", "").strip())
 
         if self.database_url:
             self._init_pg()

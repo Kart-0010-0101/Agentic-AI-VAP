@@ -559,26 +559,37 @@
       const qbox = document.getElementById("queue-box");
       qbox.style.display = "block";
       const check = async () => {
-        const r = await fetch("/api/submission/" + encodeURIComponent(sid));
-        if (!r.ok) return;
-        const d = await r.json();
-        if (d.status === "queued" || d.status === "evaluating") {
-          const posText = d.queue_position > 0
-            ? `Queued (#${d.queue_position} in line) — Estimated wait: ~${d.eta_seconds}s`
-            : `Evaluating your repository now — Estimated remaining: ~${d.eta_seconds}s`;
-          document.getElementById("queue-title").textContent = posText;
-          document.getElementById("queue-detail").textContent = d.status_message || "Running AST checks, 15 hidden RAG edge cases, fault injection, and memory tests...";
-          setUploadLocked(true, d.status === "queued" ? `Queued (#${d.queue_position})...` : "Evaluating Repo...");
-        } else if (d.status === "collected") {
-          clearInterval(pollTimer);
-          document.getElementById("queue-title").textContent = "Submission Received & Saved!";
-          document.getElementById("queue-detail").textContent = d.status_message || "Your repo & photo are safely saved. Check Tab 3 with your USN once batch grading runs.";
-          setUploadLocked(false, "Re-Upload Improved Repo");
-        } else {
-          clearInterval(pollTimer);
-          qbox.style.display = "none";
-          setUploadLocked(false, "Re-Upload Improved Repo");
-          renderResult(d);
+        try {
+          const r = await fetch("/api/submission/" + encodeURIComponent(sid));
+          if (!r.ok) {
+            document.getElementById("queue-detail").textContent = "Server briefly busy or restarting — retrying automatically...";
+            return;
+          }
+          const d = await r.json();
+          if (d.status === "queued" || d.status === "evaluating") {
+            const posText = d.queue_position > 0
+              ? `Queued (#${d.queue_position} in line) — Estimated wait: ~${d.eta_seconds}s`
+              : `Evaluating your repository now — Estimated remaining: ~${d.eta_seconds}s`;
+            document.getElementById("queue-title").textContent = posText;
+            document.getElementById("queue-detail").textContent = d.status_message || "Running AST checks, 15 hidden RAG edge cases, fault injection, and memory tests...";
+            setUploadLocked(true, d.status === "queued" ? `Queued (#${d.queue_position})...` : "Evaluating Repo...");
+          } else if (d.status === "collected") {
+            clearInterval(pollTimer);
+            qbox.style.background = "#f0fdf4";
+            qbox.style.borderColor = "#86efac";
+            qbox.style.borderLeftColor = "#15803d";
+            document.getElementById("queue-title").style.color = "#15803d";
+            document.getElementById("queue-title").textContent = "Submission Received & Safely Saved!";
+            document.getElementById("queue-detail").textContent = `USN ${d.usn} (${d.submission_id}) and your circular portrait are saved. Your full 100-pt score and Edge Cases will appear under Tab 3 (Check Score) once the instructor runs cohort batch grading.`;
+            setUploadLocked(false, "Re-Upload Improved Repo");
+          } else {
+            clearInterval(pollTimer);
+            qbox.style.display = "none";
+            setUploadLocked(false, "Re-Upload Improved Repo");
+            renderResult(d);
+          }
+        } catch {
+          document.getElementById("queue-detail").textContent = "Temporary network blip — retrying automatically...";
         }
       };
       check();

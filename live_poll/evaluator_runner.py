@@ -109,6 +109,17 @@ class EvaluationQueueRunner:
             status = rec.get("status", "")
             if not sid:
                 continue
+            if self.store.eval_paused and status in ("evaluating", "queued"):
+                self._safe_update(
+                    sid,
+                    {
+                        "status": "collected",
+                        "status_message": "Upload saved! Live grading paused on 512 MB tier — ready for local batch sync.",
+                        "eval_attempts": 0,
+                    },
+                )
+                recovered += 1
+                continue
             if status == "evaluating":
                 attempts = int(rec.get("eval_attempts", 0))
                 if attempts >= 2:

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from datetime import datetime, timezone
 import gc
 import hmac
 import io
@@ -257,14 +258,15 @@ def _build_clone_cmd(repo_url: str, usn: str) -> str:
     return f'git clone --depth 1 "{clean}" "./submissions/{safe_usn}"'
 
 
-def _build_batch_clone_ps1(board: list[dict[str, Any]]) -> str:
-    """Generate a ready-to-run Windows PowerShell script to clone all submitted repos and grade locally."""
+def _build_batch_clone_ps1(board: list[dict[str, Any]], server_base: str = "https://agentic-ai-vap.onrender.com") -> str:
+    """Generate a ready-to-run PowerShell script to clone all repos, grade locally at full RAM/CPU, and sync scores back to Render."""
     lines = [
         "# ======================================================================",
-        "# Agentic AI VAP — End-of-Day-4 Local Batch Clone & Auto-Evaluator Script",
+        "# Agentic AI VAP — Local Batch Clone, Full 100-Pt Grading & Render Sync",
         "# Run this inside your unlocked auto-evaluator folder in PowerShell.",
-        "# Zero manual edits required: clones every submitted repo into ./submissions/<USN>",
-        "# and grades the entire cohort locally into ./reports/leaderboard.csv",
+        "# 1. Clones every submitted student repo into ./submissions/<USN>",
+        "# 2. Runs the FULL 100-pt hybrid auto-evaluator locally (no 512 MB limit!)",
+        "# 3. Pushes all scores, edge cases, LLM summaries & logs back to Render",
         "# ======================================================================",
         "$ErrorActionPreference = 'Continue'",
         'New-Item -ItemType Directory -Force -Path "./submissions", "./reports" | Out-Null',
@@ -287,9 +289,29 @@ def _build_batch_clone_ps1(board: list[dict[str, Any]]) -> str:
             "",
         ])
     lines.extend([
-        'Write-Host "`nAll repositories cloned. Starting local hybrid batch evaluation..." -ForegroundColor Green',
+        'Write-Host "`nAll repositories cloned. Running FULL local hybrid batch evaluation..." -ForegroundColor Green',
         'uv run python -m evaluator.cli batch ./submissions --out ./reports/leaderboard.csv',
-        'Write-Host "`nDone! Open ./reports/leaderboard.csv and per-student JSON/MD reports in ./reports/" -ForegroundColor Green',
+        "",
+        'Write-Host "`nSyncing graded scores & logs back to live portal..." -ForegroundColor Cyan',
+        f'$syncUrl = "{server_base.rstrip("/")}/api/scores/push-results"',
+        '$syncPy = @"',
+        'import json, sys, requests',
+        'from pathlib import Path',
+        'url = sys.argv[1]',
+        'reports = sorted(Path("reports").glob("*.json"))',
+        'items = []',
+        'for p in reports:',
+        '    try:',
+        '        d = json.loads(p.read_text(encoding="utf-8"))',
+        '        if "score" in d and "student" in d:',
+        '            items.append(d)',
+        '    except Exception as e:',
+        '        print("Skip", p.name, e)',
+        'r = requests.post(url, auth=("ECEKART", "30december2222"), json={"results": items}, timeout=60)',
+        'print("Sync HTTP", r.status_code, r.text[:300])',
+        '"@',
+        'uv run --with requests python -c $syncPy $syncUrl',
+        'Write-Host "`nDone! Open /scores on Render — every student score, Edge Cases, logs & certificates are updated!" -ForegroundColor Green',
         "",
     ])
     return "\n".join(lines)
@@ -850,6 +872,45 @@ class PollRequestHandler(BaseHTTPRequestHandler):
             if not new_paused:
                 resumed = self.eval_runner.resume_collected()
             self._send_json(200, {"ok": True, "eval_paused": new_paused, "resumed_count": resumed})
+
+        elif route == "/api/scores/push-results":
+            items = data.get("results", [])
+            if not isinstance(items, list):
+                self._send_json(400, {"error": "results list is required."})
+                return
+            updated_usns: list[str] = []
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                usn = str(item.get("student", item.get("usn", ""))).strip().upper()
+                rec = self.submissions_store.get_submission_by_usn(usn)
+                if not rec:
+                    continue
+                sc = item.get("score", {})
+                st = item.get("static", {})
+                ag = item.get("agent", {})
+                self.submissions_store.update_submission_result(
+                    rec["submission_id"],
+                    {
+                        "status": "completed",
+                        "status_message": "Graded via local full auto-evaluator & synced",
+                        "total_score": int(sc.get("total_score", 0)),
+                        "grade": str(sc.get("grade", "FAIL")),
+                        "edge_cases_passed": int(sc.get("edge_cases_passed", 0)),
+                        "edge_cases_total": int(sc.get("edge_cases_total", 15)),
+                        "custom_tool_count": int(st.get("custom_tool_count", 0)),
+                        "speedup_pct": float(ag.get("speedup_pct", 0.0)),
+                        "unmodified_starter": bool(st.get("unmodified_starter_code", False)),
+                        "breakdown": dict(sc.get("breakdown", {})),
+                        "deductions": list(sc.get("deductions", [])),
+                        "llm_judge": dict(item.get("llm_judge", {})),
+                        "failure_logs": list(item.get("failure_logs", [])),
+                        "evaluated_at": now_iso,
+                    },
+                )
+                updated_usns.append(usn)
+            self._send_json(200, {"ok": True, "synced_count": len(updated_usns), "usns": updated_usns})
 
         elif route == "/api/scores/regrade":
             sid = str(data.get("submission_id", "")).strip()

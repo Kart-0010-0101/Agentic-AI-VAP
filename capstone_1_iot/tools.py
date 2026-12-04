@@ -481,5 +481,4 @@ TOOL_REGISTRY = {
     "write_report": write_report,
     "compute_mosfet_power_loss": compute_mosfet_power_loss,
     "rank_maintenance_priority": rank_maintenance_priority,
-    "read_sensor_log": read_sensor_log,
 }

@@ -47,9 +47,15 @@ def test_iot_agent_self_heal_and_recall(tmp_path: Path):
 
 
 def test_tool_registry_contains_six_tools():
-    assert len(TOOL_REGISTRY) >= 6
-    assert "compute_mosfet_power_loss" in TOOL_REGISTRY
-    assert "rank_maintenance_priority" in TOOL_REGISTRY
+    expected = {
+        "list_dir",
+        "read_telemetry",
+        "query_specs",
+        "write_report",
+        "compute_mosfet_power_loss",
+        "rank_maintenance_priority",
+    }
+    assert set(TOOL_REGISTRY.keys()) == expected
 
 
 def test_compute_mosfet_power_loss_and_junction_temp(tmp_path: Path):
@@ -256,4 +262,22 @@ def test_expanded_fleet_telemetry_has_ten_plus_records():
     res = read_telemetry(capstone_dir, "data/fleet_telemetry.json")
     assert res["ok"] is True
     assert len(res["records"]) >= 10
-    assert len(res["quarantined"]) == 0
+    assert len(res["quarantined"]) >= 2
+
+
+def test_agent_executes_campus_iot_motor_node_workflow(tmp_path: Path):
+    shutil.copytree(Path(__file__).resolve().parent / "data", tmp_path / "data")
+    run_agent("Audit Campus IoT motor nodes.", workdir=tmp_path, mock_llm=True)
+    trace = [json.loads(line) for line in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    tools_used = {row["tool"] for row in trace}
+    assert tools_used == {
+        "read_telemetry",
+        "list_dir",
+        "query_specs",
+        "rank_maintenance_priority",
+        "compute_mosfet_power_loss",
+        "write_report",
+    }
+    report = (tmp_path / "out" / "iot_report.md").read_text(encoding="utf-8")
+    assert "Campus IoT Motor Nodes" in report
+    assert "Quarantined Telemetry Rows" in report

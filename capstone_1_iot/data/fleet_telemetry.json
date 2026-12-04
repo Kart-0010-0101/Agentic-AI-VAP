@@ -10,5 +10,8 @@
   {"node_id": "NODE-09", "bus_v": 24.2, "vds_peak_v": 55.0, "temp_c": 51.3, "status": "ok"},
   {"node_id": "NODE-10", "bus_v": 14.5, "vds_peak_v": 102.7, "temp_c": 88.4, "status": "critical_multi_fault"},
   {"node_id": "NODE-11", "bus_v": 24.0, "vds_peak_v": 83.2, "temp_c": 68.5, "status": "ok"},
-  {"node_id": "NODE-12", "bus_v": 23.7, "vds_peak_v": 49.6, "temp_c": 44.9, "status": "ok"}
+  {"node_id": "NODE-12", "bus_v": 23.7, "vds_peak_v": 49.6, "temp_c": 44.9, "status": "ok"},
+  {"node_id": "NODE-13", "bus_v": "NaN", "vds_peak_v": 64.0, "temp_c": 58.2, "status": "sensor_fault"},
+  {"node_id": "NODE-14", "bus_v": 24.0, "vds_peak_v": 59.1, "status": "missing_temp"},
+  {"bus_v": 23.5, "vds_peak_v": 47.0, "temp_c": 45.0, "status": "missing_id"}
 ]

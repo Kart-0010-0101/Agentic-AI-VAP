@@ -57,8 +57,8 @@ def _llm_decide(goal: str, trace: list[dict], precedents: list[dict]) -> dict:
                 "content": (
                     "Output ONLY a single raw JSON object starting with '{' and ending with '}'. "
                     "Never write text outside JSON. "
-                    'Schema: {"thought": "...", "tool": "list_dir|read_telemetry|read_sensor_log|query_specs|compute_mosfet_power_loss|rank_maintenance_priority|write_report|FINAL_ANSWER", "args": {...}}. '
-                    "Tools: list_dir(directory), read_telemetry(filepath), read_sensor_log(filepath), query_specs(query_text), compute_mosfet_power_loss(id_a, rds_ohm, ta_c, r_theta_ja), rank_maintenance_priority(records), write_report(filepath, content), FINAL_ANSWER(). "
+                    'Schema: {"thought": "...", "tool": "list_dir|read_telemetry|query_specs|compute_mosfet_power_loss|rank_maintenance_priority|write_report|FINAL_ANSWER", "args": {...}}. '
+                    "Tools: list_dir(directory), read_telemetry(filepath), query_specs(query_text), compute_mosfet_power_loss(id_a, rds_ohm, ta_c, r_theta_ja), rank_maintenance_priority(records), write_report(filepath, content), FINAL_ANSWER(). "
                     "Use relative workspace paths (e.g. 'data', 'out/iot_report.md') and keep report concise."
                 ),
             },
@@ -94,150 +94,131 @@ def _llm_decide(goal: str, trace: list[dict], precedents: list[dict]) -> dict:
     return json.loads(raw[start : end + 1] if start != -1 and end > start else raw)
     
 def _mock_decide(step: int, trace: list[dict], precedents: list[dict], telemetry_rel: str) -> dict:
-    # First run: demonstrate missing-file recovery.
+    """Deterministic closed-loop ReAct planner for Campus IoT Motor Nodes."""
     if not precedents:
         if step == 1:
             return {
-                "thought": "Check recovery behavior when the requested file is missing.",
-                "tool": "read_sensor_log",
-                "args": {"filepath": "data/missing_sensor_log.json"}
+                "thought": "Attempt to read motor-node telemetry at default root path.",
+                "tool": "read_telemetry",
+                "args": {"filepath": "missing_fleet.json"},
             }
-
         if step == 2:
             return {
-                "thought": "Inspect the data directory to locate the sensor log.",
+                "thought": "Recovered from FileNotFoundError; list data/ to locate motor-node telemetry.",
                 "tool": "list_dir",
-                "args": {"directory": "data"}
+                "args": {"directory": "data"},
             }
-
         read_step = 3
     else:
-        # Recalled run: skip recovery demonstration.
         read_step = 1
 
     if step == read_step:
         return {
-            "thought": "Read and normalize the complete ESP32 sensor log.",
-            "tool": "read_sensor_log",
-            "args": {"filepath": telemetry_rel}
-        }
-
-    if step == read_step + 1:
-        return {
-            "thought": "Retrieve MOSFET and thermal reference limits.",
-            "tool": "query_specs",
-            "args": {"query_text": "MOSFET maximum Vds, 85 C thermal limit, 24 V bus threshold"}
+            "thought": f"Read and quarantine corrupt rows from '{telemetry_rel}'.",
+            "tool": "read_telemetry",
+            "args": {"filepath": telemetry_rel},
         }
 
     telemetry = next(
         (
             r["observation"]
-            for r in trace
-            if r["tool"] == "read_sensor_log" and r["observation"].get("ok")
-        ),
-        {}
-    )
-
-    records = telemetry.get("records", [])
-    quarantined = telemetry.get("quarantined", [])
-
-    audit_lines = [
-        "| # | Node | Bus (V) | Temp (C) | Sensor Status | Audit Result |",
-        "|---:|---|---:|---:|---|---|"
-    ]
-
-    critical = 0
-    warnings = 0
-    review = 0
-    low_bus_review = 0
-
-    for index, row in enumerate(records, start=1):
-        node = str(row.get("node_id", "UNKNOWN")).replace("|", "/")
-        bus = row.get("bus_v")
-        temp = row.get("temp_c")
-        status = str(row.get("status", "unknown")).replace("|", "/")
-        notes = []
-
-        if temp is None:
-            result = "REVIEW_REQUIRED"
-            review += 1
-            notes.append("Temperature missing")
-        elif temp > 85:
-            result = "CRITICAL"
-            critical += 1
-            notes.append("Temperature exceeds 85 C")
-        elif status.lower() != "ok":
-            result = "WARNING"
-            warnings += 1
-            notes.append("Sensor reports non-ok status")
-        else:
-            result = "NORMAL"
-
-        if bus is not None and bus < 18:
-            low_bus_review += 1
-            notes.append("Below 18 V reference; confirm voltage scaling and rail profile")
-
-        notes.append("VDS unavailable; not assessed")
-
-        bus_text = f"{bus:.2f}" if bus is not None else "N/A"
-        temp_text = f"{temp:.2f}" if temp is not None else "N/A"
-        note_text = "; ".join(notes).replace("|", "/")
-
-        audit_lines.append(
-            f"| {index} | {node} | {bus_text} | {temp_text} | {status} | {result}: {note_text} |"
-        )
-
-    specs_obs = next(
-        (
-            r["observation"]
             for r in reversed(trace)
-            if r["tool"] == "query_specs" and r["observation"].get("ok")
+            if r["tool"] == "read_telemetry" and r["observation"].get("ok")
         ),
         {},
     )
+    records = telemetry.get("records", [])
+    quarantined = telemetry.get("quarantined", [])
+
+    if step == read_step + 1:
+        return {
+            "thought": "Query MOSFET Vds, thermal derating, TVS clamp, and brownout specs from ChromaDB.",
+            "tool": "query_specs",
+            "args": {"query_text": "IRF540N max Vds 100V, TVS clamp, 85 C thermal limit, 18 V brownout"},
+        }
+
+    if step == read_step + 2:
+        return {
+            "thought": "Rank valid motor nodes into CRITICAL, WARNING, and NOMINAL priority.",
+            "tool": "rank_maintenance_priority",
+            "args": {"records": records},
+        }
+
+    if step == read_step + 3:
+        return {
+            "thought": "Evaluate MOSFET conduction loss and junction temperature under high motor load.",
+            "tool": "compute_mosfet_power_loss",
+            "args": {"id_a": 12.0, "rds_ohm": 0.077, "ta_c": 55.0, "r_theta_ja": 15.0},
+        }
+
+    specs_obs = next(
+        (r["observation"] for r in reversed(trace) if r["tool"] == "query_specs" and r["observation"].get("ok")),
+        {},
+    )
+    rank_obs = next(
+        (r["observation"] for r in reversed(trace) if r["tool"] == "rank_maintenance_priority" and r["observation"].get("ok")),
+        {},
+    )
+    loss_obs = next(
+        (r["observation"] for r in reversed(trace) if r["tool"] == "compute_mosfet_power_loss" and r["observation"].get("ok")),
+        {},
+    )
+
+    counts = rank_obs.get("counts", {})
+    ranked = rank_obs.get("ranked", [])
     spec_hits = specs_obs.get("hits", [])
+
+    priority_lines = [
+        "| Node | Severity | Score | Reasons | Recommended Action |",
+        "| :--- | :--- | ---: | :--- | :--- |",
+    ]
+    for item in ranked:
+        reasons_txt = "; ".join(item.get("reasons", [])).replace("|", "/")
+        action_txt = str(item.get("recommended_action", "")).replace("|", "/")
+        priority_lines.append(
+            f"| {item.get('node_id')} | {item.get('severity')} | {item.get('score')} | {reasons_txt} | {action_txt} |"
+        )
+
+    quarantine_lines = [
+        f"- Row index `{q.get('index')}` (node `{q.get('node_id', 'unknown')}`): `{q.get('reason')}`"
+        for q in quarantined
+    ] or ["- None"]
+
     spec_lines = [
         f"- [{h.get('source', 'unknown')}] (dist={h.get('distance', 'N/A')}): {h.get('text', '')}"
         for h in spec_hits
     ] or ["- No matching hardware specification hits retrieved."]
 
     report = (
-        "# ESP32 Fleet Audit Report\n\n"
+        "# Campus IoT Motor Nodes Fault & Quarantine Audit Report\n\n"
         "## Summary\n\n"
-        f"- Total valid readings audited: **{len(records)}**\n"
-        f"- Quarantined readings: **{len(quarantined)}**\n"
-        f"- Critical thermal readings: **{critical}**\n"
-        f"- Non-OK sensor status readings: **{warnings}**\n"
-        f"- Readings requiring review: **{review}**\n"
-        f"- Readings below the 18 V reference: **{low_bus_review}**\n"
-        "- VDS assessment: **Unavailable; source dataset has no VDS measurements.**\n\n"
-        "## Hardware Spec References (RAG)\n\n"
+        f"- **Source File**: `{telemetry_rel}`\n"
+        f"- **Valid Motor Nodes Audited**: {len(records)}\n"
+        f"- **Quarantined Corrupt/Missing Rows**: {len(quarantined)}\n"
+        f"- **Priority Breakdown**: CRITICAL={counts.get('CRITICAL', 0)}, WARNING={counts.get('WARNING', 0)}, NOMINAL={counts.get('NOMINAL', 0)}\n"
+        f"- **MOSFET Stress Check (12 A, 0.077 Ohm, Ta=55 C, RthetaJA=15 C/W)**: "
+        f"P={loss_obs.get('power_loss_w', 'N/A')} W, Tj={loss_obs.get('junction_temp_c', 'N/A')} C "
+        f"(Exceeds 85 C limit: {loss_obs.get('exceeds_thermal_limit', 'N/A')})\n\n"
+        "## Quarantined Telemetry Rows\n\n"
+        + "\n".join(quarantine_lines)
+        + "\n\n## Hardware Spec References (RAG)\n\n"
         + "\n".join(spec_lines)
-        + "\n\n"
-        "## Important data-quality note\n\n"
-        "The source readings are around 4.9 V, while the supplied hardware "
-        "specification describes a 24 V industrial rail. Confirm the sensor "
-        "scaling and actual rail profile before treating low bus values as "
-        "confirmed brownout faults. Missing VDS values were not invented.\n\n"
-        "## Individual Audit Entries\n\n"
-        + "\n".join(audit_lines)
+        + "\n\n## Ranked Maintenance Priority\n\n"
+        + "\n".join(priority_lines)
         + "\n"
     )
 
     return {
-        "thought": f"Write individual audit entries for {len(records)} readings.",
+        "thought": "Write Campus IoT Motor Nodes fault and quarantine audit report.",
         "tool": "write_report",
-        "args": {
-            "filepath": "out/iot_report.md",
-            "content": report
-        }
+        "args": {"filepath": "out/iot_report.md", "content": report},
     }
    
 def run_agent(
     goal: str,
     workdir: Path | None = None,
     db_dir: Path | None = None,
-    telemetry_rel: str = "data/iot_sensor_log.json",
+    telemetry_rel: str = "data/fleet_telemetry.json",
     max_steps: int = 10,
     mock_llm: bool = False,
 ) -> dict:
@@ -280,7 +261,7 @@ def run_agent(
 
     trace_path = workdir / "trace.jsonl"
     trace_path.write_text("\n".join(json.dumps(r) for r in trace) + "\n", encoding="utf-8")
-    lesson = f"Inspect '{telemetry_rel}' directly in data/ before checking IRF540N thermal/Vds thresholds."
+    lesson = f"Inspect '{telemetry_rel}' directly with read_telemetry before querying IRF540N/TVS specs and ranking faults."
     mem.store_aar(goal, lesson, len(trace))
     return {"goal": goal, "steps": len(trace), "recalled": len(precedents), "trace_path": str(trace_path)}
 
@@ -288,7 +269,7 @@ def run_agent(
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("goal", nargs="?", default="Diagnose IoT fleet overvoltage and thermal anomalies.")
-    ap.add_argument("--telemetry", default="data/iot_sensor_log.json")
+    ap.add_argument("--telemetry", default="data/fleet_telemetry.json")
     ap.add_argument("--mock-llm", action="store_true")
     args = ap.parse_args()
     print(json.dumps(run_agent(args.goal, telemetry_rel=args.telemetry, mock_llm=args.mock_llm), indent=2))

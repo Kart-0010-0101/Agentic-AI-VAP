@@ -335,7 +335,7 @@ class SubmissionsStore:
         item_idx: int,
         approved: bool,
     ) -> dict[str, Any] | None:
-        """Instructor approve/reject for a custom 'other' peer defect report with screenshot proof."""
+        """Instructor approve/reject override for any peer defect report item."""
         with self._lock:
             rec = self.submissions.get(submission_id)
             if not rec:
@@ -348,21 +348,42 @@ class SubmissionsStore:
             if not (0 <= item_idx < len(results)):
                 return None
             item = dict(results[item_idx])
+            prev_cnt = int(item.get("real_faults_count") or 0)
             item["verified_fault"] = bool(approved)
+            item["real_faults_count"] = max(1, prev_cnt) if approved else 0
             item["pending_review"] = False
             item["review_status"] = "approved" if approved else "rejected"
             item["reason"] = (
-                "Approved by instructor after verifying error screenshot."
+                "Approved by instructor after manual review."
                 if approved
-                else "Rejected by instructor during screenshot review."
+                else "Rejected by instructor during manual review."
             )
             results[item_idx] = item
             report["results"] = results
-            report["verified_faults_found"] = sum(1 for r in results if r.get("verified_fault"))
+            report["verified_faults_found"] = sum(
+                int(r.get("real_faults_count", 1 if r.get("verified_fault") else 0)) for r in results
+            )
             report["pending_review_count"] = sum(1 for r in results if r.get("pending_review"))
             reports[report_idx] = report
             rec["peer_defect_reports"] = reports
             rec["peer_faults_found"] = sum(int(r.get("verified_faults_found", 0)) for r in reports)
+            self._persist_submission_pg(rec)
+            self._save_json()
+            return dict(rec)
+
+    def replace_peer_defect_reports(
+        self,
+        submission_id: str,
+        reports: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        """Replace peer_defect_reports (e.g. after Qwen batch re-grading) and recompute peer_faults_found."""
+        with self._lock:
+            rec = self.submissions.get(submission_id)
+            if not rec:
+                return None
+            clean = list(reports)[-10:]
+            rec["peer_defect_reports"] = clean
+            rec["peer_faults_found"] = sum(int(r.get("verified_faults_found", 0)) for r in clean)
             self._persist_submission_pg(rec)
             self._save_json()
             return dict(rec)

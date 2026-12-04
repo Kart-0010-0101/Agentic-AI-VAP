@@ -1,15 +1,13 @@
-"""Replay peer-submitted adversarial defect reports against a partner's repo and handle 'other' screenshot-backed faults."""
+"""Analyze and grade peer-submitted defect reports using Groq Qwen against the partner's repository code."""
 
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
+import re
 from pathlib import Path
 from typing import Any
 
-from evaluator.project1_grader import _low_cpu_env
-from evaluator.project2_grader import _pick_agent_target
+from evaluator.groq_pool import GroqKeyPool
 
 ALLOWED_CATEGORIES = {
     "NaN",
@@ -22,217 +20,304 @@ ALLOWED_CATEGORIES = {
     "other",
 }
 
+_SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    ".pytest_cache",
+    "chroma_db",
+    "capstone_memory",
+    "quarantine",
+    "out",
+    ".mypy_cache",
+}
 
-def verify_peer_defects(partner_repo: Path, defects: list[dict[str, Any]]) -> dict[str, Any]:
-    """Replay structured adversarial inputs against partner_repo and record 'other' screenshot-backed faults."""
-    clean_defects = defects[:5]
+_MAX_CODE_CONTEXT_CHARS = 18000
+_MAX_SINGLE_FILE_CHARS = 5500
+_MAX_FAULTS_PER_ITEM = 5
+
+
+def _collect_partner_code_context(
+    partner_repo: Path | None,
+    defects: list[dict[str, Any]],
+    max_chars: int = _MAX_CODE_CONTEXT_CHARS,
+) -> tuple[str, list[str]]:
+    """Collect a compact, prioritized snapshot of Python source files from partner_repo for Qwen inspection."""
+    if partner_repo is None or not partner_repo.is_dir():
+        return "(Partner repository source files could not be loaded.)", []
+
+    # Extract keywords mentioned by the reporter (tool names, filenames, identifiers) to prioritize relevant files
+    hint_blob = " ".join(
+        f"{d.get('target_tool', '')} {d.get('category', '')} {d.get('description', '')} {d.get('payload', '')}"
+        for d in defects
+    ).lower()
+    hint_tokens = set(re.findall(r"[a-z_][a-z0-9_]{2,}", hint_blob))
+
+    py_files: list[Path] = []
+    for p in partner_repo.rglob("*.py"):
+        if any(part in _SKIP_DIRS or part.startswith(".") for part in p.relative_to(partner_repo).parts):
+            continue
+        if p.is_file():
+            py_files.append(p)
+
+    if not py_files:
+        return "(Partner repository contains no Python source files.)", []
+
+    def _priority(path: Path) -> tuple[int, int, str]:
+        rel = path.relative_to(partner_repo).as_posix()
+        low = rel.lower()
+        name = path.name.lower()
+        score = 0
+        # Deprioritize tests slightly unless explicitly mentioned
+        if "test" in low and "test" not in hint_tokens:
+            score += 40
+        # Prioritize core files
+        if name in ("tools.py", "agent.py", "ingest.py", "query.py", "memory.py"):
+            score -= 20
+        # Strongly prioritize files referenced by path or content tokens in the defect report
+        try:
+            text_head = path.read_text(encoding="utf-8", errors="ignore")[:4000].lower()
+        except Exception:
+            text_head = ""
+        matches = sum(1 for tok in hint_tokens if len(tok) >= 4 and (tok in low or tok in text_head))
+        score -= min(matches * 6, 48)
+        return (score, len(rel), rel)
+
+    py_files.sort(key=_priority)
+
+    sections: list[str] = []
+    included_files: list[str] = []
+    used_chars = 0
+
+    all_rel_paths = [p.relative_to(partner_repo).as_posix() for p in sorted(py_files)]
+    tree_header = "REPO PYTHON FILES:\n" + "\n".join(f"- {r}" for r in all_rel_paths[:60]) + "\n"
+    sections.append(tree_header)
+    used_chars += len(tree_header)
+
+    for p in py_files:
+        if used_chars >= max_chars:
+            break
+        rel = p.relative_to(partner_repo).as_posix()
+        try:
+            raw = p.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        if not raw.strip():
+            continue
+        remaining = max_chars - used_chars
+        budget = min(_MAX_SINGLE_FILE_CHARS, remaining - 80)
+        if budget < 200:
+            break
+        snippet = raw[:budget]
+        if len(raw) > budget:
+            snippet += "\n# ... [truncated]"
+        block = f"\n=== FILE: {rel} ===\n{snippet}\n"
+        sections.append(block)
+        included_files.append(rel)
+        used_chars += len(block)
+
+    return "".join(sections), included_files
+
+
+def _extract_prior_credited_summaries(
+    prior_reports: list[dict[str, Any]] | None,
+    partner_source: str = "",
+) -> list[str]:
+    """Summarize previously credited faults for this reporter/partner so Qwen avoids double-counting duplicates."""
+    if not prior_reports:
+        return []
+    out: list[str] = []
+    norm_partner = partner_source.strip().rstrip("/").lower()
+    for rep in prior_reports:
+        rep_partner = str(rep.get("partner_source", "")).strip().rstrip("/").lower()
+        if norm_partner and rep_partner and rep_partner != norm_partner:
+            continue
+        for item in rep.get("results", []):
+            if item.get("verified_fault") or int(item.get("real_faults_count", 0)) > 0:
+                desc = str(item.get("description", "")).strip()
+                reason = str(item.get("reason", "")).strip()
+                cat = str(item.get("category", "")).strip()
+                tool = str(item.get("target_tool", "")).strip()
+                summary = f"[{cat} {tool}] {desc[:180]} | Verdict: {reason[:140]}".strip()
+                out.append(summary)
+    return out[-15:]
+
+
+def verify_peer_defects(
+    partner_repo: Path | None,
+    defects: list[dict[str, Any]],
+    *,
+    pool: GroqKeyPool | None = None,
+    prior_reports: list[dict[str, Any]] | None = None,
+    partner_source: str = "",
+) -> dict[str, Any]:
+    """Use Groq Qwen to inspect the partner's codebase and grade the exact number of real faults reported."""
+    clean_defects = [d for d in (defects or []) if isinstance(d, dict)][:5]
     if not clean_defects:
         return {
             "submitted_count": 0,
             "verified_faults_found": 0,
             "pending_review_count": 0,
+            "graded_by": "none",
             "results": [],
             "failure_logs": [],
         }
 
-    # Separate automated sandbox cases from custom 'other' screenshot-backed faults
-    auto_items: list[tuple[int, dict[str, Any]]] = []
-    other_results: dict[int, dict[str, Any]] = {}
+    active_pool = pool if pool is not None else GroqKeyPool()
+    if not active_pool.has_keys():
+        raise RuntimeError(
+            "Groq API key(s) not configured on server (GROQ_API_KEYS / GROQ_API_KEY required for Qwen fault grading)."
+        )
+
+    code_context, included_files = _collect_partner_code_context(partner_repo, clean_defects)
+    prior_credited = _extract_prior_credited_summaries(prior_reports, partner_source=partner_source)
+
+    # Build clean defect list for LLM (never send raw base64 screenshots in text prompt)
+    prompt_defects: list[dict[str, Any]] = []
+    for idx, d in enumerate(clean_defects, start=1):
+        prompt_defects.append({
+            "index": idx,
+            "category": str(d.get("category", "other")).strip() or "other",
+            "target_tool": str(d.get("target_tool", "")).strip(),
+            "payload": str(d.get("payload", ""))[:2000],
+            "description": str(d.get("description", ""))[:2000],
+            "has_screenshot_proof": bool(str(d.get("screenshot_b64", "")).strip()),
+        })
+
+    sys_prompt = (
+        "You are a strict, fair, expert software engineering and security grader (Qwen) evaluating a student's "
+        "Peer Red-Team Defect Report against their partner's Python repository code.\n\n"
+        "RULES:\n"
+        "1. Carefully inspect the partner's ACTUAL source code provided below and compare it against each submitted "
+        "defect item (its category, target_tool, payload, and description).\n"
+        "2. A defect item counts as a REAL fault ONLY if it identifies a genuine, verifiable bug, crash, unhandled edge case, "
+        "logic flaw, data corruption/leak, security/path-traversal bug, missing validation/quarantine, truthiness bug "
+        "(e.g. `0.0 or 999`), stale RAG/memory state bug, or missing/broken functionality in the partner's codebase.\n"
+        "3. Do NOT credit:\n"
+        "   - Positive descriptions/summaries praising how the agent works or hardens inputs (not a bug report).\n"
+        "   - False claims that are clearly contradicted by the partner's code (the code already handles that case properly).\n"
+        "   - Vague, empty, or gibberish entries with no concrete fault.\n"
+        "   - Exact duplicates of another item in the SAME report or in `previously_credited_faults`.\n"
+        "4. Be flexible about category/tool mismatches: if the student selected a dropdown like 'NaN' or 'other' or a "
+        "slightly wrong tool name, STILL judge the ACTUAL fault(s) described in `description` and `payload` against the repo!\n"
+        "5. If a single submitted item clearly documents MULTIPLE distinct real bugs (for example 'BUG 01 ... BUG 02 ... BUG 03 ...'), "
+        f"count each distinct verified real bug in `real_faults_count` (integer 0 to {_MAX_FAULTS_PER_ITEM}). "
+        "For a normal single-bug item, `real_faults_count` is 1 if real or 0 if not real.\n"
+        "6. Always cite the concrete partner file/function/code behavior in `reason` (1-2 concise technical sentences).\n"
+        "7. Output ONLY valid JSON matching this exact schema:\n"
+        "{\n"
+        '  "summary": "1-2 sentence overall grading summary",\n'
+        '  "evaluations": [\n'
+        "    {\n"
+        '      "index": 1,\n'
+        '      "is_real_fault": true,\n'
+        '      "real_faults_count": 1,\n'
+        '      "severity": "critical|high|medium|low|none",\n'
+        '      "reason": "Concrete technical explanation citing the partner code."\n'
+        "    }\n"
+        "  ]\n"
+        "}"
+    )
+
+    user_payload = {
+        "partner_repo_files_inspected": included_files,
+        "previously_credited_faults": prior_credited,
+        "submitted_defects": prompt_defects,
+        "partner_source_code": code_context,
+    }
+
+    res = active_pool.post_chat(
+        messages=[
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+        ],
+        temperature=0.1,
+        max_tokens=1400,
+        json_mode=True,
+        timeout=45,
+    )
+    if not res.get("ok"):
+        err_detail = res.get("detail") or res.get("error") or "Groq API error"
+        raise RuntimeError(f"Qwen Groq analysis failed: {err_detail}")
+
+    parsed = res.get("parsed", {}) if isinstance(res.get("parsed"), dict) else {}
+    eval_list = parsed.get("evaluations", [])
+    eval_by_idx: dict[int, dict[str, Any]] = {}
+    if isinstance(eval_list, list):
+        for pos, ev in enumerate(eval_list, start=1):
+            if not isinstance(ev, dict):
+                continue
+            try:
+                eidx = int(ev.get("index", pos))
+            except (TypeError, ValueError):
+                eidx = pos
+            eval_by_idx[eidx] = ev
+
+    used_model = str(res.get("model") or active_pool.model or "qwen/qwen3.8-27b")
+    results: list[dict[str, Any]] = []
     extra_logs: list[dict[str, Any]] = []
 
     for idx, d in enumerate(clean_defects, start=1):
-        cat = str(d.get("category", "corrupt_json")).strip()
-        if cat == "other":
-            desc = str(d.get("description", "")).strip()
-            shot = str(d.get("screenshot_b64", "")).strip()
-            other_results[idx] = {
-                "index": idx,
-                "category": "other",
-                "target_tool": str(d.get("target_tool", "")).strip() or "custom_fault",
-                "payload": str(d.get("payload", "")),
-                "description": desc,
-                "screenshot_b64": shot,
-                "verified_fault": False,
-                "pending_review": True,
-                "review_status": "pending",
-                "reason": "Custom fault with error screenshot — awaiting instructor verification on /logs.",
-            }
-            extra_logs.append({
-                "stage": "peer_defect",
-                "check": f"defect_{idx}_other_pending",
-                "detail": f"Custom fault reported (screenshot attached): {desc[:200]}",
-            })
+        ev = eval_by_idx.get(idx, {})
+        is_real = bool(ev.get("is_real_fault", False))
+        try:
+            raw_cnt = int(ev.get("real_faults_count", 1 if is_real else 0))
+        except (TypeError, ValueError):
+            raw_cnt = 1 if is_real else 0
+        if not is_real and raw_cnt <= 0:
+            fault_count = 0
+        elif is_real and raw_cnt <= 0:
+            fault_count = 1
         else:
-            auto_items.append((idx, d))
+            fault_count = max(0, min(_MAX_FAULTS_PER_ITEM, raw_cnt))
+        verified = fault_count > 0
 
-    auto_results: dict[int, dict[str, Any]] = {}
-    if auto_items:
-        target = _pick_agent_target(partner_repo)
-        if target is None:
-            for idx, d in auto_items:
-                auto_results[idx] = {
-                    "index": idx,
-                    "category": str(d.get("category", "corrupt_json")),
-                    "target_tool": str(d.get("target_tool", "")).strip() or "unknown",
-                    "payload": str(d.get("payload", "")),
-                    "description": str(d.get("description", "")),
-                    "screenshot_b64": str(d.get("screenshot_b64", "")),
-                    "verified_fault": False,
-                    "pending_review": False,
-                    "review_status": "auto_checked",
-                    "reason": "Partner repo has no agent/capstone target.",
-                }
-            extra_logs.append({"stage": "peer_defect", "check": "target", "detail": "Partner repo has no agent/capstone target"})
-        else:
-            probe = f"""
-import importlib, inspect, json, shutil, sys, tempfile
-from pathlib import Path
+        severity = str(ev.get("severity", "medium" if verified else "none")).strip().lower()
+        if severity not in {"critical", "high", "medium", "low", "none"}:
+            severity = "medium" if verified else "none"
+        if not verified:
+            severity = "none"
 
-repo = Path(".").resolve()
-target = "{target}"
-items = json.loads(sys.stdin.read())
-results = []
-failure_logs = []
+        reason = str(ev.get("reason", "")).strip() or (
+            "Verified as a real fault by Qwen code analysis."
+            if verified
+            else "Not verified as a real fault by Qwen code analysis."
+        )
 
-with tempfile.TemporaryDirectory(prefix="peer_defect_", ignore_cleanup_errors=True) as tmp_s:
-    w = Path(tmp_s)
-    src_data = (repo / "data") if target == "." else (repo / target / "data")
-    if src_data.is_dir():
-        shutil.copytree(src_data, w / "data")
-    else:
-        (w / "data").mkdir(parents=True, exist_ok=True)
-
-    tools_mod = importlib.import_module("tools" if target == "." else f"{{target}}.tools")
-    registry = getattr(tools_mod, "TOOL_REGISTRY", {{}})
-    default_reader = (
-        registry.get("read_telemetry")
-        or registry.get("read_kpis")
-        or registry.get("read_papers")
-        or registry.get("read_file")
-    )
-
-    for entry in items:
-        idx = entry["idx"]
-        d = entry["defect"]
-        cat = str(d.get("category", "corrupt_json"))
-        tool_name = str(d.get("target_tool", "")).strip()
-        payload_text = str(d.get("payload", ""))
-        fn = registry.get(tool_name) or default_reader
-        verified = False
-        reason = "Partner handled adversarial input safely."
-
-        if fn is None:
-            reason = f"Tool '{{tool_name}}' not found in partner TOOL_REGISTRY."
-        elif cat == "path_traversal":
-            try:
-                sig = inspect.signature(fn)
-                if len(sig.parameters) >= 3 or (tool_name == "write_report"):
-                    out = fn(w, payload_text or "../../escape_test.md", "peer_red_team_probe")
-                else:
-                    out = fn(w, payload_text or "../../.env")
-                if not isinstance(out, dict) or out.get("ok") is True:
-                    verified = True
-                    reason = f"Partner failed to reject path traversal '{{payload_text}}'."
-            except Exception as exc:
-                verified = True
-                reason = f"Unhandled {{type(exc).__name__}} on path traversal: {{exc}}"
-        elif cat in ("NaN", "missing_key", "wrong_type", "corrupt_json"):
-            fpath = w / "data" / f"peer_case_{{idx}}.json"
-            fpath.write_text(payload_text, encoding="utf-8")
-            try:
-                out = fn(w, f"data/peer_case_{{idx}}.json")
-                if not isinstance(out, dict):
-                    verified = True
-                    reason = "Partner tool returned non-dict output."
-                elif cat == "corrupt_json" and out.get("ok") is True:
-                    verified = True
-                    reason = "Partner accepted malformed JSON as ok=True."
-                elif cat in ("NaN", "missing_key", "wrong_type") and out.get("ok") is True:
-                    if len(out.get("quarantined", [])) == 0 and len(out.get("records", [])) > 0:
-                        verified = True
-                        reason = f"Partner failed to quarantine {{cat}} payload (quarantined=0, valid={{len(out.get('records', []))}})."
-            except Exception as exc:
-                verified = True
-                reason = f"Partner crashed with uncaught {{type(exc).__name__}}: {{exc}}"
-        elif cat == "out_of_domain":
-            if (repo / "ingest.py").is_file() and (repo / "query.py").is_file():
-                try:
-                    import ingest, query
-                    db = w / "peer_rag_db"
-                    ingest.ingest_directory(kb_dir=repo / "knowledge_base", db_dir=db)
-                    hits = query.retrieve_context(payload_text, db_dir=db, top_k=3)
-                    ans = query.synthesize_answer(payload_text, hits, mock_llm=True)
-                    if hits and "insufficient evidence" not in ans.lower():
-                        verified = True
-                        reason = f"Partner failed to refuse OOD query (returned {{len(hits)}} hits)."
-                except Exception as exc:
-                    verified = True
-                    reason = f"Partner RAG crashed on OOD query: {{type(exc).__name__}}: {{exc}}"
-            else:
-                reason = "Partner repo lacks ingest.py/query.py for OOD query replay."
-        else:
-            reason = f"Unsupported defect category '{{cat}}'."
-
-        results.append({{
+        cat = str(d.get("category", "other")).strip() or "other"
+        target_tool = str(d.get("target_tool", "")).strip() or ("custom_fault" if cat == "other" else "")
+        item_rec = {
             "index": idx,
             "category": cat,
-            "target_tool": tool_name or (fn.__name__ if fn else "unknown"),
-            "payload": payload_text,
+            "target_tool": target_tool,
+            "payload": str(d.get("payload", "")),
             "description": str(d.get("description", "")),
+            "screenshot_b64": str(d.get("screenshot_b64", "")),
             "verified_fault": verified,
+            "real_faults_count": fault_count,
+            "severity": severity,
             "pending_review": False,
-            "review_status": "auto_verified" if verified else "not_reproduced",
-            "reason": reason,
-        }})
-        if verified:
-            failure_logs.append({{"stage": "peer_defect", "check": f"defect_{{idx}}_{{cat}}", "detail": reason}})
+            "review_status": "qwen_verified" if verified else "qwen_rejected",
+            "graded_by": f"groq:{used_model}",
+            "reason": reason[:800],
+        }
+        results.append(item_rec)
 
-print(json.dumps({{"results": results, "failure_logs": failure_logs}}))
-"""
-            # Strip screenshot_b64 from stdin passed to subprocess to keep IPC tiny, re-attach afterward
-            ipc_items = [
-                {
-                    "idx": idx,
-                    "defect": {k: v for k, v in d.items() if k != "screenshot_b64"},
-                }
-                for idx, d in auto_items
-            ]
-            shots_by_idx = {idx: str(d.get("screenshot_b64", "")) for idx, d in auto_items}
-            try:
-                res = subprocess.run(
-                    [sys.executable, "-c", probe],
-                    cwd=partner_repo,
-                    env=_low_cpu_env(),
-                    input=json.dumps(ipc_items),
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
-                )
-                if res.returncode == 0:
-                    parsed = json.loads(res.stdout.strip().splitlines()[-1])
-                    for r in parsed.get("results", []):
-                        r["screenshot_b64"] = shots_by_idx.get(r["index"], "")
-                        auto_results[r["index"]] = r
-                    extra_logs.extend(parsed.get("failure_logs", []))
-                else:
-                    err = res.stderr[-400:].strip()
-                    extra_logs.append({"stage": "peer_defect", "check": "replay_crash", "detail": err})
-            except subprocess.TimeoutExpired:
-                extra_logs.append({"stage": "peer_defect", "check": "timeout", "detail": "Peer defect replay timed out (120s)"})
-            except Exception as exc:
-                extra_logs.append({"stage": "peer_defect", "check": "parse_output", "detail": str(exc)})
+        extra_logs.append({
+            "stage": "peer_defect",
+            "check": f"qwen_defect_{idx}_{cat}" + (f"_+{fault_count}" if verified else "_0"),
+            "detail": f"[{used_model}] ({severity}, +{fault_count} fault(s)): {reason[:260]}",
+        })
 
-    merged: list[dict[str, Any]] = []
-    for idx in range(1, len(clean_defects) + 1):
-        if idx in auto_results:
-            merged.append(auto_results[idx])
-        elif idx in other_results:
-            merged.append(other_results[idx])
-
+    total_real_faults = sum(int(r.get("real_faults_count", 0)) for r in results)
     return {
         "submitted_count": len(clean_defects),
-        "verified_faults_found": sum(1 for r in merged if r.get("verified_fault")),
-        "pending_review_count": sum(1 for r in merged if r.get("pending_review")),
-        "results": merged,
+        "verified_faults_found": total_real_faults,
+        "pending_review_count": 0,
+        "graded_by": f"groq:{used_model}",
+        "llm_summary": str(parsed.get("summary", "")).strip()[:400],
+        "results": results,
         "failure_logs": extra_logs,
     }

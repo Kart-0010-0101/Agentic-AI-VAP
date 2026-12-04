@@ -214,8 +214,8 @@
       <form class="card" id="defect-form" novalidate>
         <h3 style="margin:0 0 6px;color:#1e3a8a;">Day 5 Peer Red-Team Defect Report</h3>
         <p style="margin:0 0 14px;font-size:13.5px;color:var(--muted);">
-          Submit up to 5 adversarial inputs that expose crashes, missing quarantine, or traversal bugs in your partner's repo.
-          The evaluator automatically replays each input against their repo and credits verified faults found to your USN.
+          Submit up to 5 real defects or adversarial inputs exposing crashes, logic flaws, missing quarantine, or security bugs in your partner's repo.
+          Qwen (Groq AI) inspects your partner's repository source code, analyzes each report (code snippets &amp; special characters welcome), and grades the verified real faults credited to your USN.
         </p>
         <div class="grid-2">
           <div>
@@ -244,7 +244,7 @@
         <div class="ok-msg" id="defect-ok"></div>
         <button type="submit" class="btn-submit" id="defect-btn">
           <span class="spinner"></span>
-          <span id="defect-btn-text">Replay &amp; Verify Peer Defects</span>
+          <span id="defect-btn-text">Analyze &amp; Grade Peer Faults (Qwen AI)</span>
         </button>
       </form>
     </section>
@@ -299,7 +299,6 @@
     const USN_RE = /^[A-Za-z0-9]{4,20}$/;
     const COLLEGE_RE = /^[A-Za-z0-9 ,.\-]{3,100}$/;
     const GITHUB_RE = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git|\/tree\/[A-Za-z0-9_.\-\/]+)?\/?$/;
-    const DESC_RE = /^[A-Za-z0-9 ,.\-!?\r\n]{0,600}$/;
 
     let photoBase64 = "";
     let photoConfirmed = false;
@@ -698,14 +697,14 @@
       div.querySelector(".d-payload-wrap").style.display = isOther ? "none" : "block";
       div.querySelector(".d-tool-wrap").style.display = isOther ? "none" : "block";
       div.querySelector(".d-desc-label").textContent = isOther
-        ? "Describe the Custom Fault & How to Reproduce It * (excluding dropdown faults)"
-        : "Brief Description (no special characters)";
+        ? "Describe the Custom Fault & How to Reproduce It * (code, symbols & special characters allowed)"
+        : "Fault Description & Reproduction Details (code, symbols & special characters allowed)";
       div.querySelector(".d-desc").placeholder = isOther
-        ? "e.g. Custom thermal_derating_check divides by zero on empty input, or report omits quarantined row count..."
-        : "Describe the expected failure mode";
+        ? "e.g. Custom thermal_derating_check() divides by zero on [] input, or latency_ms=0.0 triggers `or 999`..."
+        : "Describe the bug, expected vs actual behavior, error/traceback, or code snippet";
       div.querySelector(".d-shot-label").textContent = isOther
         ? "Error Screenshot Proof * (Required for Other — PNG / JPG, max 2 MB)"
-        : "Error Screenshot Proof (Optional for automated replay — PNG / JPG, max 2 MB)";
+        : "Error Screenshot Proof (Optional — PNG / JPG, max 2 MB)";
     }
 
     function addDefectRow() {
@@ -730,17 +729,17 @@
             </select>
           </div>
           <div class="d-tool-wrap">
-            <label>Target Tool (optional)</label>
-            <input class="d-tool" type="text" placeholder="e.g. read_telemetry, list_dir, write_report" maxlength="40" />
+            <label>Target Tool / File (optional)</label>
+            <input class="d-tool" type="text" placeholder="e.g. read_telemetry, tools.py, ingest.py" maxlength="80" />
           </div>
         </div>
         <div class="d-payload-wrap" style="margin-top:8px;">
-          <label>Adversarial Input Payload (JSON or path/query)</label>
+          <label>Adversarial Input Payload (JSON, path, query, or repro steps)</label>
           <textarea class="d-payload" rows="2" placeholder='e.g. [{"node_id":"T1","bus_v":"NaN","vds_peak_v":50,"temp_c":40}]'></textarea>
         </div>
         <div style="margin-top:8px;">
-          <label class="d-desc-label">Brief Description (no special characters)</label>
-          <textarea class="d-desc" rows="2" placeholder="Describe the expected failure mode" maxlength="550"></textarea>
+          <label class="d-desc-label">Fault Description &amp; Reproduction Details (code, symbols &amp; special characters allowed)</label>
+          <textarea class="d-desc" rows="3" placeholder="Describe the bug, expected vs actual behavior, error/traceback, or code snippet" maxlength="2000"></textarea>
         </div>
         <div style="margin-top:8px;">
           <label class="d-shot-label">Error Screenshot Proof (Optional for automated replay — PNG / JPG, max 2 MB)</label>
@@ -798,7 +797,7 @@
         if (cat === "other") {
           if (!desc && !shot) continue;
           if (desc.length < 10) return showErr("defect-err", "For 'Other' custom faults, describe the fault and steps to reproduce (at least 10 characters).");
-          if (!DESC_RE.test(desc)) return showErr("defect-err", "Defect description cannot contain special characters (use letters, digits, spaces, and .,-!?).");
+          if (desc.length > 2000) return showErr("defect-err", "Defect description must be at most 2000 characters.");
           if (!shot) return showErr("defect-err", "Please upload an error screenshot proof image (PNG/JPG) for your 'Other' custom fault.");
           defects.push({
             category: "other",
@@ -808,8 +807,8 @@
             screenshot_base64: shot,
           });
         } else {
-          if (!payload) continue;
-          if (!DESC_RE.test(desc)) return showErr("defect-err", "Defect description cannot contain special characters.");
+          if (!payload && !desc) continue;
+          if (desc.length > 2000) return showErr("defect-err", "Defect description must be at most 2000 characters.");
           defects.push({
             category: cat,
             target_tool: row.querySelector(".d-tool").value.trim(),
@@ -819,12 +818,12 @@
           });
         }
       }
-      if (!defects.length) return showErr("defect-err", "Enter at least one adversarial payload or an 'Other' custom fault with screenshot proof.");
+      if (!defects.length) return showErr("defect-err", "Enter at least one fault description/payload or an 'Other' custom fault with screenshot proof.");
 
       const btn = document.getElementById("defect-btn");
       btn.disabled = true;
       btn.classList.add("uploading");
-      document.getElementById("defect-btn-text").textContent = "Replaying & Submitting Peer Defects...";
+      document.getElementById("defect-btn-text").textContent = "Analyzing Partner Repo with Qwen (Groq AI)...";
       try {
         const resp = await fetch("/api/defect-report", {
           method: "POST",
@@ -833,20 +832,30 @@
         });
         const data = await resp.json();
         if (!resp.ok) {
-          showErr("defect-err", data.error || "Replay failed.");
+          showErr("defect-err", data.error || "Qwen defect analysis failed.");
         } else {
           const okEl = document.getElementById("defect-ok");
-          const pend = data.report.pending_review_count || 0;
-          const pendNote = pend > 0 ? ` (${pend} custom 'Other' fault(s) with screenshot queued for instructor review on /logs.)` : "";
-          okEl.textContent = `Auto-verified ${data.report.verified_faults_found} / ${data.report.submitted_count} fault(s)! Your cumulative Peer Faults Found score is now ${data.reporter_total_faults_found}.${pendNote}`;
+          const rep = data.report || {};
+          const itemsHtml = (rep.results || []).map((it) => {
+            const cnt = Number(it.real_faults_count ?? (it.verified_fault ? 1 : 0));
+            const tag = cnt > 0
+              ? `<span style="color:#15803d;font-weight:700;">+${cnt} Real Fault${cnt > 1 ? "s" : ""} (${escapeHtml(it.severity || "medium")})</span>`
+              : `<span style="color:#b91c1c;font-weight:700;">0 Real Faults</span>`;
+            return `<li style="margin-top:4px;"><strong>#${it.index} [${escapeHtml(it.category)}]</strong> ${tag}: ${escapeHtml(it.reason || "")}</li>`;
+          }).join("");
+          const summaryLine = rep.llm_summary ? `<div style="margin-top:6px;font-weight:500;">${escapeHtml(rep.llm_summary)}</div>` : "";
+          okEl.innerHTML =
+            `<div><strong>Qwen graded ${rep.verified_faults_found || 0} real fault(s)</strong> from ${rep.submitted_count || 0} submitted item(s). Your cumulative Peer Faults Found score is now <strong>${data.reporter_total_faults_found || 0}</strong>.</div>` +
+            summaryLine +
+            (itemsHtml ? `<ul style="margin:6px 0 0 18px;padding:0;font-weight:500;">${itemsHtml}</ul>` : "");
           okEl.style.display = "block";
         }
       } catch {
-        showErr("defect-err", "Network error while replaying defects.");
+        showErr("defect-err", "Network error while analyzing defects with Qwen.");
       } finally {
         btn.disabled = false;
         btn.classList.remove("uploading");
-        document.getElementById("defect-btn-text").textContent = "Replay & Verify Peer Defects";
+        document.getElementById("defect-btn-text").textContent = "Analyze & Grade Peer Faults (Qwen AI)";
       }
     });
 

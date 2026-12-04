@@ -354,16 +354,28 @@ class EvaluationQueueRunner:
             )
 
     def evaluate_peer_defects(self, reporter_usn: str, partner_source: str, defects: list[dict[str, Any]]) -> dict[str, Any]:
-        """Clone/load partner repo safely under global eval mutex so NEVER >1 ChromaDB subprocess runs at once."""
-        with self._exec_lock:
-            self._ensure_onnx_once()
-            workspace, is_temp = load_submission(partner_source)
+        """Inspect partner repo source code and invoke Groq Qwen to grade the real peer faults reported."""
+        reporter_rec = self.store.get_submission_by_usn(reporter_usn)
+        prior_reports = list((reporter_rec or {}).get("peer_defect_reports", []))
+        workspace: Path | None = None
+        is_temp = False
+        try:
             try:
-                res = verify_peer_defects(workspace, defects)
-            finally:
-                if is_temp:
-                    shutil.rmtree(workspace, ignore_errors=True)
-                gc.collect()
+                workspace, is_temp = load_submission(partner_source)
+            except Exception as exc:
+                print(f"[DEFECT] WARN could not clone partner repo {partner_source}: {exc}", flush=True)
+                workspace, is_temp = None, False
+            res = verify_peer_defects(
+                workspace,
+                defects,
+                pool=self.pool,
+                prior_reports=prior_reports,
+                partner_source=partner_source,
+            )
+        finally:
+            if is_temp and workspace is not None:
+                shutil.rmtree(workspace, ignore_errors=True)
+            gc.collect()
         report = {
             "partner_source": partner_source,
             "submitted_at": _utc_now(),
@@ -374,3 +386,69 @@ class EvaluationQueueRunner:
             "report": report,
             "reporter_total_faults_found": updated["peer_faults_found"] if updated else res["verified_faults_found"],
         }
+
+    def regrade_existing_peer_defects(self, submission_id: str | None = None) -> dict[str, Any]:
+        """Re-analyze existing peer_defect_reports with Groq Qwen (fixes reports that previously scored 0)."""
+        targets = (
+            [self.store.get_submission(submission_id)]
+            if submission_id
+            else self.store.list_leaderboard()
+        )
+        updated_students: list[dict[str, Any]] = []
+        repo_cache: dict[str, tuple[Path | None, bool]] = {}
+        try:
+            for rec in targets:
+                if not rec:
+                    continue
+                old_reports = list(rec.get("peer_defect_reports", []))
+                if not old_reports:
+                    continue
+                new_reports: list[dict[str, Any]] = []
+                for rep in old_reports:
+                    partner_source = str(rep.get("partner_source", "")).strip()
+                    old_items = list(rep.get("results", []))
+                    if not old_items:
+                        new_reports.append(rep)
+                        continue
+                    defects_payload = [
+                        {
+                            "category": it.get("category", "other"),
+                            "target_tool": it.get("target_tool", ""),
+                            "payload": it.get("payload", ""),
+                            "description": it.get("description", ""),
+                            "screenshot_b64": it.get("screenshot_b64", ""),
+                        }
+                        for it in old_items
+                    ]
+                    if partner_source not in repo_cache:
+                        try:
+                            repo_cache[partner_source] = load_submission(partner_source) if partner_source else (None, False)
+                        except Exception:
+                            repo_cache[partner_source] = (None, False)
+                    workspace, _ = repo_cache[partner_source]
+                    res = verify_peer_defects(
+                        workspace,
+                        defects_payload,
+                        pool=self.pool,
+                        prior_reports=new_reports,
+                        partner_source=partner_source,
+                    )
+                    new_reports.append({
+                        "partner_source": partner_source,
+                        "submitted_at": rep.get("submitted_at") or _utc_now(),
+                        **res,
+                    })
+                saved = self.store.replace_peer_defect_reports(rec["submission_id"], new_reports)
+                if saved:
+                    updated_students.append({
+                        "usn": saved["usn"],
+                        "name": saved["name"],
+                        "peer_faults_found": saved["peer_faults_found"],
+                        "reports_regraded": len(new_reports),
+                    })
+        finally:
+            for ws, is_temp in repo_cache.values():
+                if is_temp and ws is not None:
+                    shutil.rmtree(ws, ignore_errors=True)
+            gc.collect()
+        return {"ok": True, "regraded_count": len(updated_students), "students": updated_students}

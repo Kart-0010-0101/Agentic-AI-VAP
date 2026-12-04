@@ -118,6 +118,7 @@ def test_live_poll_dual_basic_auth_and_end_to_end(tmp_path: Path):
             ("/api/scores/toggle-certs", "POST", {}),
             ("/api/scores/delete", "POST", {"submission_id": "SUB-TEST"}),
             ("/api/feedback/delete", "POST", {"feedback_id": "FB-TEST"}),
+            ("/api/logs/regrade-defects", "POST", {}),
         ]:
             _expect_http(401, base + path, method=method, payload=payload, auth=STUDENT)
 
@@ -230,7 +231,44 @@ def test_upload_validation_grading_certificates_feedback_logs_and_defects(tmp_pa
         assert d1["status"] == "completed" and d1["total_score"] == 100 and d1["edge_cases_passed"] == 15
         assert d2["status"] == "completed" and d2["total_score"] == 0 and d2["unmodified_starter"] is True
 
-        # 3. Peer Defect Report replay against vulnerable partner repo (+ Other with mandatory screenshot proof)
+        # 3. Peer Defect Report analyzed by Groq Qwen (accepts special characters in descriptions!)
+        # Stub Groq pool for deterministic offline test (validates exact prompt & JSON parsing contract)
+        class _FakeQwenPool:
+            model = "qwen/qwen3.8-27b"
+
+            def has_keys(self) -> bool:
+                return True
+
+            def post_chat(self, messages, **kwargs):
+                user_blob = json.loads(messages[1]["content"])
+                assert "partner_source_code" in user_blob and "read_telemetry" in user_blob["partner_source_code"]
+                items = user_blob["submitted_defects"]
+                evals = []
+                for it in items:
+                    if it["category"] == "other":
+                        evals.append({
+                            "index": it["index"],
+                            "is_real_fault": False,
+                            "real_faults_count": 0,
+                            "severity": "none",
+                            "reason": "No division operation exists in partner tools.py.",
+                        })
+                    else:
+                        evals.append({
+                            "index": it["index"],
+                            "is_real_fault": True,
+                            "real_faults_count": 1,
+                            "severity": "high",
+                            "reason": "Verified in capstone_1_iot/tools.py: read_telemetry() calls json.loads() without try/except or NaN quarantine.",
+                        })
+                return {
+                    "ok": True,
+                    "model": self.model,
+                    "parsed": {"summary": "2 real faults verified in read_telemetry().", "evaluations": evals},
+                }
+
+        server.eval_runner.pool = _FakeQwenPool()
+
         # Missing screenshot on 'other' must be rejected with HTTP 400
         _expect_http(
             400,
@@ -253,9 +291,23 @@ def test_upload_validation_grading_certificates_feedback_logs_and_defects(tmp_pa
                 "reporter_usn": "1AY23EC014",
                 "partner_repo_url": str(repo_vuln),
                 "defects": [
-                    {"target_tool": "read_telemetry", "category": "corrupt_json", "payload": "{[broken", "description": "Crashes on bad JSON"},
-                    {"target_tool": "read_telemetry", "category": "NaN", "payload": '[{"node_id":"N1","bus_v":"NaN"}]', "description": "Fails to quarantine NaN"},
-                    {"category": "other", "description": "Custom tool divides by zero on empty dataset", "screenshot_base64": photo_b64},
+                    {
+                        "target_tool": "capstone_1_iot/tools.py:read_telemetry()",
+                        "category": "corrupt_json",
+                        "payload": "{[broken",
+                        "description": "Crashes on bad JSON: json.loads() raises JSONDecodeError -> {'ok': True} & <unhandled> (line 3)!",
+                    },
+                    {
+                        "target_tool": "read_telemetry",
+                        "category": "NaN",
+                        "payload": '[{"node_id":"N1","bus_v":"NaN"}]',
+                        "description": "Fails to quarantine NaN/null: `quarantined == []` when bus_v=\"NaN\"!",
+                    },
+                    {
+                        "category": "other",
+                        "description": "Custom tool divides by 0 (100 / 0) on `[]` dataset -> ZeroDivisionError!",
+                        "screenshot_base64": photo_b64,
+                    },
                 ],
             },
             auth=STUDENT,
@@ -263,10 +315,11 @@ def test_upload_validation_grading_certificates_feedback_logs_and_defects(tmp_pa
         assert st == 200
         def_res = json.loads(raw_def)
         assert def_res["report"]["verified_faults_found"] == 2
-        assert def_res["report"]["pending_review_count"] == 1
+        assert def_res["report"]["pending_review_count"] == 0
+        assert def_res["report"]["graded_by"] == "groq:qwen/qwen3.8-27b"
         assert def_res["reporter_total_faults_found"] == 2
 
-        # Instructor reviews and approves the screenshot-backed 'other' fault on /logs
+        # Instructor can still override any Qwen decision on /logs
         st, _, raw_rev = _req(
             base + "/api/logs/review-defect",
             "POST",

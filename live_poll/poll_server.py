@@ -71,6 +71,16 @@ GITHUB_URL_RE = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]
 TOOL_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,39}$")
 
 
+def _clean_defect_text(value: Any, max_len: int = 2000, *, single_line: bool = False) -> str:
+    """Allow full printable text and special characters (code, JSON, quotes, tracebacks) while stripping control bytes."""
+    raw = str(value or "")
+    if single_line:
+        cleaned = "".join(ch for ch in raw if ch >= " " and ch != "\x7f")
+    else:
+        cleaned = "".join(ch for ch in raw if ch in ("\n", "\r", "\t") or (ch >= " " and ch != "\x7f"))
+    return cleaned.strip()[:max_len]
+
+
 class PollHTTPServer(ThreadingHTTPServer):
     """High-backlog threaded server sized for 100+ concurrent student mobile connections."""
 
@@ -787,14 +797,8 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                 if not isinstance(d, dict):
                     continue
                 cat = str(d.get("category", "corrupt_json")).strip()
-                tname = str(d.get("target_tool", "")).strip()
-                if tname and not TOOL_NAME_RE.match(tname):
-                    self._send_json(400, {"error": f"Invalid target_tool name: {tname!r}"})
-                    return
-                desc = str(d.get("description", "")).strip()
-                if not FEEDBACK_TEXT_RE.match(desc):
-                    self._send_json(400, {"error": "Defect description must not contain special characters."})
-                    return
+                tname = _clean_defect_text(d.get("target_tool", ""), max_len=80, single_line=True)
+                desc = _clean_defect_text(d.get("description", ""), max_len=2000)
                 shot_data_url = str(d.get("screenshot_base64", "")).strip()
                 shot_b64 = ""
                 if shot_data_url:
@@ -814,7 +818,7 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                 sanitized_defects.append({
                     "target_tool": tname,
                     "category": cat,
-                    "payload": str(d.get("payload", ""))[:2000],
+                    "payload": _clean_defect_text(d.get("payload", ""), max_len=3000),
                     "description": desc,
                     "screenshot_b64": shot_b64,
                 })
@@ -823,7 +827,7 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                 out = self.eval_runner.evaluate_peer_defects(reporter_usn, partner_source, sanitized_defects)
                 self._send_json(200, out)
             except Exception as exc:
-                self._send_json(400, {"error": f"Peer defect replay failed: {exc}"})
+                self._send_json(400, {"error": f"Qwen peer defect analysis failed: {exc}"})
 
         elif route == "/api/feedback":
             name = str(data.get("name", "")).strip()
@@ -963,6 +967,14 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(404, {"error": "Defect report item not found."})
                 return
             self._send_json(200, {"ok": True, "peer_faults_found": updated.get("peer_faults_found", 0), "submission": updated})
+
+        elif route == "/api/logs/regrade-defects":
+            sid = str(data.get("submission_id", "")).strip() or None
+            try:
+                res = self.eval_runner.regrade_existing_peer_defects(submission_id=sid)
+                self._send_json(200, res)
+            except Exception as exc:
+                self._send_json(500, {"error": f"Qwen peer defect re-grade failed: {exc}"})
 
         elif route == "/api/restore":
             s_count, f_count = self.submissions_store.import_backup(data)

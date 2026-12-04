@@ -39,6 +39,7 @@
         <select id="sub-select" onchange="loadDetail(this.value)"></select>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn" id="regrade-defects-btn" style="background:#0f766e;color:#fff;border-color:#0f766e;" onclick="regradePeerDefects()">Re-Grade Peer Faults (Qwen AI)</button>
         <a class="btn" style="background:#1e3a8a;color:#fff;border-color:#1e3a8a;" href="/api/logs/clone-script.ps1">&#8681; Download Clone &amp; Grade Script (.ps1)</a>
         <button class="btn" id="copy-all-btn" onclick="copyAllScript()">Copy Batch Clone Script</button>
       </div>
@@ -179,34 +180,37 @@
       } else {
         defEl.innerHTML = reports.map((rep, rIdx) => {
           const items = (rep.results || []).map((item, iIdx) => {
-            const st = item.review_status || (item.verified_fault ? "auto_verified" : "not_reproduced");
+            const st = item.review_status || (item.verified_fault ? "qwen_verified" : "qwen_rejected");
+            const cnt = Number(item.real_faults_count ?? (item.verified_fault ? 1 : 0));
+            const sev = item.severity && item.severity !== "none" ? ` · ${esc(item.severity.toUpperCase())}` : "";
             const badgeColor = item.verified_fault ? "background:#dcfce7;color:#15803d;"
               : (item.pending_review ? "background:#fef3c7;color:#92400e;" : "background:#fee2e2;color:#b91c1c;");
-            const badgeText = item.verified_fault ? (st === "approved" ? "Instructor Approved (+1)" : "Auto-Verified (+1)")
-              : (item.pending_review ? "Pending Screenshot Review" : (st === "rejected" ? "Rejected" : "Not Reproduced"));
+            const badgeText = item.verified_fault
+              ? (st === "approved" ? `Instructor Approved (+${cnt})` : `Qwen Verified (+${cnt}${sev})`)
+              : (item.pending_review ? "Pending Review" : (st === "rejected" ? "Instructor Rejected (0)" : "Qwen Rejected (0)"));
             const shotHtml = item.screenshot_b64
               ? `<div style="margin-top:8px;"><a href="data:image/jpeg;base64,${item.screenshot_b64}" target="_blank" title="Click to open full-size screenshot"><img src="data:image/jpeg;base64,${item.screenshot_b64}" alt="Error proof screenshot" style="max-height:140px;max-width:100%;border-radius:6px;border:1px solid #cbd5e1;" /></a></div>`
               : "";
-            const reviewBtns = item.category === "other"
-              ? `<div style="margin-top:8px;display:flex;gap:8px;">
-                  <button class="btn" style="background:#15803d;color:#fff;border-color:#15803d;" onclick="reviewDefect(${rIdx}, ${iIdx}, true)">Approve (+1 Peer Fault)</button>
-                  <button class="btn" style="background:#b91c1c;color:#fff;border-color:#b91c1c;" onclick="reviewDefect(${rIdx}, ${iIdx}, false)">Reject</button>
-                </div>`
-              : "";
+            const reviewBtns = `<div style="margin-top:8px;display:flex;gap:8px;">
+                <button class="btn" style="background:#15803d;color:#fff;border-color:#15803d;" onclick="reviewDefect(${rIdx}, ${iIdx}, true)">Approve (+${Math.max(1, cnt)})</button>
+                <button class="btn" style="background:#b91c1c;color:#fff;border-color:#b91c1c;" onclick="reviewDefect(${rIdx}, ${iIdx}, false)">Reject (0)</button>
+              </div>`;
             return `<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin-top:8px;background:#f8fafc;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                 <div><strong>#${item.index} [${esc(item.category)}]</strong> ${item.target_tool ? `<code>${esc(item.target_tool)}</code>` : ""}</div>
                 <span style="padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;${badgeColor}">${badgeText}</span>
               </div>
-              ${item.description ? `<div style="margin-top:6px;"><strong>Description:</strong> ${esc(item.description)}</div>` : ""}
+              ${item.description ? `<div style="margin-top:6px;white-space:pre-wrap;"><strong>Description:</strong> ${esc(item.description)}</div>` : ""}
               ${item.payload ? `<div class="mono" style="margin-top:4px;font-size:12px;color:#334155;"><strong>Payload:</strong> ${esc(item.payload)}</div>` : ""}
               <div style="margin-top:4px;font-size:12.5px;color:#475569;">${esc(item.reason || "")}</div>
               ${shotHtml}
               ${reviewBtns}
             </div>`;
           }).join("");
+          const gradedNote = rep.graded_by ? ` &nbsp;|&nbsp; <span style="color:#0f766e;font-weight:700;">${esc(rep.graded_by)}</span>` : "";
           return `<div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid #e2e8f0;">
-            <div style="font-size:13px;color:#0f172a;"><strong>Target Partner Repo:</strong> <a href="${esc(rep.partner_source || "")}" target="_blank">${esc(rep.partner_source || "")}</a> &nbsp;|&nbsp; <span style="color:#64748b;">${esc(rep.submitted_at || "")}</span></div>
+            <div style="font-size:13px;color:#0f172a;"><strong>Target Partner Repo:</strong> <a href="${esc(rep.partner_source || "")}" target="_blank">${esc(rep.partner_source || "")}</a> &nbsp;|&nbsp; <strong>Verified: ${rep.verified_faults_found || 0}</strong> &nbsp;|&nbsp; <span style="color:#64748b;">${esc(rep.submitted_at || "")}</span>${gradedNote}</div>
+            ${rep.llm_summary ? `<div style="margin-top:6px;font-size:12.5px;color:#1e3a8a;"><strong>Qwen Summary:</strong> ${esc(rep.llm_summary)}</div>` : ""}
             ${items}
           </div>`;
         }).join("");
@@ -221,6 +225,29 @@
       });
       if (r.ok) {
         loadDetail(currentSid);
+      }
+    }
+
+    async function regradePeerDefects() {
+      const btn = document.getElementById("regrade-defects-btn");
+      btn.disabled = true;
+      btn.textContent = "Re-Grading Peer Faults with Qwen...";
+      try {
+        const r = await fetch("/api/logs/regrade-defects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          alert(d.error || "Qwen peer defect re-grading failed.");
+        } else {
+          alert(`Re-graded peer defect reports for ${d.regraded_count || 0} student(s) with Qwen AI!`);
+          if (currentSid) loadDetail(currentSid);
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Re-Grade Peer Faults (Qwen AI)";
       }
     }
 

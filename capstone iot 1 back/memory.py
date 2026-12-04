@@ -1,4 +1,4 @@
-"""Capstone 2 (5G NR): Save and read short AAR lessons in ChromaDB."""
+"""Capstone 1 (IoT Fleet): Save and read short AAR lessons in ChromaDB."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ class EpisodicMemory:
     def __init__(self, db_dir: Path) -> None:
         db_dir.mkdir(parents=True, exist_ok=True)
         self.client = chromadb.PersistentClient(path=str(db_dir))
-        self.col = self.client.get_or_create_collection("nr_episodic_aar")
+        self.col = self.client.get_or_create_collection("iot_episodic_aar")
 
     def store_aar(self, goal: str, lesson: str, steps: int) -> str:
         doc_id = "aar_" + hashlib.sha1(goal.encode("utf-8")).hexdigest()[:12]

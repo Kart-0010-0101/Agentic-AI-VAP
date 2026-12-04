@@ -1,4 +1,4 @@
-"""Capstone 3 (Research): Save benchmark rules to ChromaDB safely."""
+"""Capstone 1 (IoT Fleet): Save domain rules to ChromaDB safely."""
 
 from __future__ import annotations
 
@@ -12,8 +12,9 @@ def ingest_domain_kb(data_dir: Path | None = None, db_dir: Path | None = None) -
     data_dir = data_dir or (BASE_DIR / "data")
     db_dir = db_dir or (BASE_DIR / "capstone_memory")
     db_dir.mkdir(parents=True, exist_ok=True)
+
     client = chromadb.PersistentClient(path=str(db_dir))
-    col = client.get_or_create_collection("research_specs")
+    col = client.get_or_create_collection("iot_specs")
     docs, ids, metas = [], [], []
     for p in sorted(data_dir.glob("*.md")):
         for i, line in enumerate(p.read_text(encoding="utf-8").splitlines()):
@@ -28,4 +29,4 @@ def ingest_domain_kb(data_dir: Path | None = None, db_dir: Path | None = None) -
 
 
 if __name__ == "__main__":
-    print(f"Indexed {ingest_domain_kb()} research benchmark standards.")
+    print(f"Indexed {ingest_domain_kb()} IoT spec rules.")

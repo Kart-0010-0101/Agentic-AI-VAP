@@ -34,8 +34,9 @@ _SKIP_DIRS = {
     ".mypy_cache",
 }
 
-_MAX_CODE_CONTEXT_CHARS = 18000
-_MAX_SINGLE_FILE_CHARS = 5500
+_MAX_CODE_CONTEXT_CHARS = 10500
+_COMPACT_CODE_CONTEXT_CHARS = 4800
+_MAX_SINGLE_FILE_CHARS = 3200
 _MAX_FAULTS_PER_ITEM = 5
 
 
@@ -234,10 +235,34 @@ def verify_peer_defects(
             {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
         ],
         temperature=0.1,
-        max_tokens=1400,
+        max_tokens=1100,
         json_mode=True,
         timeout=45,
     )
+    # If the prompt hit Groq Free tier TPM / HTTP 413, automatically retry with a compact code snapshot across the 5-key pool
+    if not res.get("ok") and (
+        res.get("status_code") == 413
+        or "too large" in str(res.get("detail", "")).lower()
+        or "tokens per minute" in str(res.get("detail", "")).lower()
+    ):
+        compact_ctx, compact_files = _collect_partner_code_context(
+            partner_repo, clean_defects, max_chars=_COMPACT_CODE_CONTEXT_CHARS
+        )
+        compact_payload = {
+            **user_payload,
+            "partner_repo_files_inspected": compact_files,
+            "partner_source_code": compact_ctx,
+        }
+        res = active_pool.post_chat(
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": json.dumps(compact_payload, ensure_ascii=False)},
+            ],
+            temperature=0.1,
+            max_tokens=900,
+            json_mode=True,
+            timeout=45,
+        )
     if not res.get("ok"):
         err_detail = res.get("detail") or res.get("error") or "Groq API error"
         raise RuntimeError(f"Qwen Groq analysis failed: {err_detail}")

@@ -462,3 +462,77 @@ def test_startup_recovery_oom_guard_and_active_requeue(tmp_path: Path):
         assert calls.count("1AY23EC102") == 1
     finally:
         runner.stop()
+
+
+def test_groq_5_key_429_cooldown_failover(monkeypatch):
+    """Verify 5-key loading (GROQ_API_KEYS + GROQ_API_KEY_1..5) and instant HTTP 429 cooldown failover."""
+    from evaluator.groq_pool import GroqKeyPool
+
+    # 1. Verify GROQ_API_KEY_1..5 env var loading (isolated from local .env)
+    import evaluator.groq_pool as gp_mod
+
+    monkeypatch.setattr(gp_mod, "load_dotenv", lambda *a, **kw: False)
+    monkeypatch.delenv("GROQ_API_KEYS", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    for i in range(1, 11):
+        monkeypatch.delenv(f"GROQ_API_KEY_{i}", raising=False)
+        monkeypatch.delenv(f"GROQ_KEY_{i}", raising=False)
+    for i in range(1, 6):
+        monkeypatch.setenv(f"GROQ_API_KEY_{i}", f"gsk_env_key_{i}")
+    env_pool = GroqKeyPool()
+    assert env_pool.size == 5
+    assert env_pool.status_summary()["healthy_keys"] == 5
+
+    # 2. Simulate keys #1..#4 hitting HTTP 429 (header + body Retry-After) -> instant failover to key #5 with 0 sleeps
+    class _FakeResp:
+        def __init__(self, status_code: int, text: str = "", headers: dict | None = None, payload: dict | None = None):
+            self.status_code = status_code
+            self.text = text
+            self.headers = headers or {}
+            self._payload = payload or {}
+
+        def json(self):
+            return self._payload
+
+    seen_auths: list[str] = []
+    sleeps: list[float] = []
+
+    def _fake_post(url, headers, json, timeout):
+        auth = headers["Authorization"].replace("Bearer ", "")
+        seen_auths.append(auth)
+        if auth == "gsk_k1":
+            return _FakeResp(429, "rate limit", headers={"Retry-After": "25"})
+        if auth == "gsk_k2":
+            return _FakeResp(429, "Rate limit reached. Please try again in 18.5s.")
+        if auth in ("gsk_k3", "gsk_k4"):
+            return _FakeResp(429, "too many requests")
+        return _FakeResp(
+            200,
+            payload={"choices": [{"message": {"content": '{"ok": true, "winner": "k5"}'}}]},
+        )
+
+    pool = GroqKeyPool(keys=["gsk_k1", "gsk_k2", "gsk_k3", "gsk_k4", "gsk_k5"])
+    res = pool.post_chat(
+        [{"role": "user", "content": "test"}],
+        post_fn=_fake_post,
+        sleep_fn=lambda s: sleeps.append(s),
+    )
+    assert res["ok"] is True
+    assert res["key_index"] == 4
+    assert res["parsed"]["winner"] == "k5"
+    assert seen_auths == ["gsk_k1", "gsk_k2", "gsk_k3", "gsk_k4", "gsk_k5"]
+    assert sleeps == []  # Zero sleep because healthy key #5 was available immediately!
+
+    st = pool.status_summary()
+    assert st["total_keys"] == 5 and st["cooling_down_keys"] == 4 and st["healthy_keys"] == 1
+
+    # 3. Next call immediately skips cooled keys #1..#4 and goes straight to healthy key #5
+    seen_auths.clear()
+    res2 = pool.post_chat(
+        [{"role": "user", "content": "second call"}],
+        post_fn=_fake_post,
+        sleep_fn=lambda s: sleeps.append(s),
+    )
+    assert res2["ok"] is True and res2["key_index"] == 4
+    assert seen_auths == ["gsk_k5"]
+    assert sleeps == []

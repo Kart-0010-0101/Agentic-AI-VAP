@@ -56,7 +56,7 @@ def _run_student_pytest(repo_dir: Path, target: str) -> tuple[bool, int, list[di
 
 
 def _run_live_groq_probe(repo_dir: Path, target: str, pool: GroqKeyPool) -> tuple[bool, list[dict[str, Any]]]:
-    """Attempt a live Groq run (mock_llm=False) rotating across up to 3 healthy API keys on 429/errors."""
+    """Attempt a live Groq run (mock_llm=False) rotating across up to 5 healthy API keys on 429/errors."""
     if not pool.has_keys():
         return False, []
 
@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix="live_probe_", ignore_cleanup_errors=Tru
     rows = [json.loads(ln) for ln in trace_file.read_text(encoding="utf-8").splitlines()] if trace_file.is_file() else []
     print(json.dumps({{"ok": len(rows) >= 2, "steps": res.get("steps", len(rows))}}))
 """
-    attempts = min(2, max(1, pool.size))
+    attempts = min(5, max(1, pool.size))
     logs: list[dict[str, Any]] = []
     for _ in range(attempts):
         idx, api_key = pool.next_key()

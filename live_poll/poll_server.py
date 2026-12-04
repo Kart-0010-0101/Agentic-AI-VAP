@@ -641,7 +641,14 @@ class PollRequestHandler(BaseHTTPRequestHandler):
                 }
                 for r in board
             ]
-            self._send_json(200, {"submissions": items, "clone_script_ps1": _build_batch_clone_ps1(board)})
+            self._send_json(
+                200,
+                {
+                    "submissions": items,
+                    "clone_script_ps1": _build_batch_clone_ps1(board),
+                    "groq_pool": self.eval_runner.pool.status_summary(),
+                },
+            )
         elif route == "/api/logs/clone-script.ps1":
             board = self.submissions_store.list_leaderboard()
             ps1_bytes = _build_batch_clone_ps1(board).encode("utf-8")

@@ -264,8 +264,8 @@ def _draw_split_score_pill(
     # Left half: "Submission Score"
     left_center = (x0 + cut + split_x_bot - 14) / 2.0
     c.setFillColor(navy)
-    c.setFont(f_bold, 16.5)
-    c.drawCentredString(left_center, y_bot + height / 2.0 - 5.5, "Submission Score")
+    c.setFont(f_bold, 15.0)
+    c.drawCentredString(left_center, y_bot + height / 2.0 - 5.0, "Submission Score")
 
     # Right dark half: "99/100 · Grade A+"
     right_center = (split_x_top + x0 + width - cut) / 2.0
@@ -274,9 +274,9 @@ def _draw_split_score_pill(
     sep_str = "  ·  "
     grade_str = f"Grade {grade}"
 
-    sz_num = 26.0 if score < 100 else 23.0
-    sz_den = 15.5
-    sz_grd = 17.5
+    sz_num = 22.0 if score < 100 else 20.0
+    sz_den = 13.5
+    sz_grd = 15.5
 
     w_num = c.stringWidth(score_str, f_bold, sz_num)
     w_den = c.stringWidth(denom_str, f_reg, sz_den)
@@ -285,26 +285,54 @@ def _draw_split_score_pill(
     tot_w = w_num + 1.5 + w_den + w_sep + w_grd
 
     tx = right_center - tot_w / 2.0
-    base_y = y_bot + height / 2.0 - 6.5
+    base_y = y_bot + height / 2.0 - 5.5
 
     c.setFillColor(accent_bright)
     c.setFont(f_bold, sz_num)
-    c.drawString(tx, base_y - 1.5, score_str)
+    c.drawString(tx, base_y - 1.0, score_str)
     tx += w_num + 1.5
 
     c.setFillColor(colors.HexColor("#E2E8F0"))
     c.setFont(f_reg, sz_den)
-    c.drawString(tx, base_y + 1.5, denom_str)
+    c.drawString(tx, base_y + 1.2, denom_str)
     tx += w_den
 
     c.setFillColor(accent)
     c.setFont(f_reg, sz_den)
-    c.drawString(tx, base_y + 1.5, sep_str)
+    c.drawString(tx, base_y + 1.2, sep_str)
     tx += w_sep
 
     c.setFillColor(accent_bright)
     c.setFont(f_bold, sz_grd)
-    c.drawString(tx, base_y + 0.8, grade_str)
+    c.drawString(tx, base_y + 0.6, grade_str)
+
+
+def _draw_image_fit(
+    c: canvas.Canvas,
+    img_path: Path,
+    cx: float,
+    y_bot: float,
+    max_w: float,
+    max_h: float,
+) -> float:
+    """Draw a PNG preserving aspect ratio centered horizontally at cx and resting on y_bot. Returns drawn height."""
+    if not img_path.is_file():
+        return 0.0
+    with Image.open(img_path) as im:
+        iw, ih = im.size
+    if iw <= 0 or ih <= 0:
+        return 0.0
+    scale = min(max_w / iw, max_h / ih)
+    dw, dh = iw * scale, ih * scale
+    c.drawImage(
+        ImageReader(str(img_path)),
+        cx - dw / 2.0,
+        y_bot,
+        width=dw,
+        height=dh,
+        mask="auto",
+    )
+    return dh
 
 
 def generate_certificate_pdf(
@@ -346,29 +374,36 @@ def generate_certificate_pdf(
         c.setFillColor(colors.HexColor("#FCFBF7"))
         c.rect(0, 0, w, h, fill=1, stroke=0)
 
-    # 2. Left Dark S-Wave Sidebar Text (bold scale matching reference Image #2)
-    side_cx = 76.0
-    c.setFillColor(colors.HexColor("#F8FAFC"))
-    _draw_tracked_centred(c, side_cx, 294, "VALUE", f_bold, 18.5, 2.2)
-    _draw_tracked_centred(c, side_cx, 271, "ADDED", f_bold, 18.5, 2.2)
-    _draw_tracked_centred(c, side_cx, 248, "PROGRAM", f_bold, 17.5, 1.8)
+    # 2. Left Dark S-Wave Sidebar: Solo Acharya Cream-Gold Seal + Acharya / Dept of ECE Text
+    side_cx = 74.5
+    _draw_image_fit(c, ASSETS_DIR / "logo_acharya.png", cx=side_cx + 2.0, y_bot=428.0, max_w=88.0, max_h=88.0)
 
     c.setStrokeColor(accent_bright)
-    c.setLineWidth(1.8)
-    c.line(side_cx - 38, 232, side_cx + 38, 232)
+    c.setLineWidth(1.4)
+    c.line(side_cx - 40, 404, side_cx + 40, 404)
+
+    c.setFillColor(colors.HexColor("#F8FAFC"))
+    _draw_tracked_centred(c, side_cx, 376, "ACHARYA", f_bold, 15.0, 1.9)
+    _draw_tracked_centred(c, side_cx, 357, "INSTITUTE OF", f_bold, 10.8, 1.4)
+    _draw_tracked_centred(c, side_cx, 338, "TECHNOLOGY", f_bold, 11.8, 1.4)
+
+    c.setStrokeColor(accent)
+    c.setLineWidth(0.95)
+    c.line(side_cx - 26, 321, side_cx + 26, 321)
 
     c.setFillColor(accent_bright)
-    _draw_tracked_centred(c, side_cx, 212, pal["sidebar_tag"], f_bold, 9.2, 1.0)
+    _draw_tracked_centred(c, side_cx, 299, "DEPARTMENT", f_bold, 10.4, 1.4)
+    _draw_tracked_centred(c, side_cx, 280, "OF ECE", f_bold, 12.0, 2.0)
 
-    # 3. Grand Header centered between the golden laurel wreaths (scaled up to match reference!)
+    # 3. Grand Header centered between the golden laurel wreaths
     cx = w * 0.60  # 505.13 pt
 
     c.setFillColor(navy)
-    _draw_tracked_centred(c, cx, h - 98, "CERTIFICATE", f_bold, 46.0, 4.0)
+    _draw_tracked_centred(c, cx, h - 88, "CERTIFICATE", f_bold, 44.0, 3.8)
 
-    sub_y = h - 127
+    sub_y = h - 115
     c.setFillColor(navy)
-    sub_w = _draw_tracked_centred(c, cx, sub_y, pal["subtitle"], f_bold, 17.0, 3.4)
+    sub_w = _draw_tracked_centred(c, cx, sub_y, pal["subtitle"], f_bold, 16.5, 3.2)
     c.setStrokeColor(accent)
     c.setLineWidth(1.15)
     c.line(cx - sub_w / 2.0 - 52, sub_y + 5.5, cx - sub_w / 2.0 - 14, sub_y + 5.5)
@@ -376,16 +411,16 @@ def generate_certificate_pdf(
 
     if pal["rank_tag"]:
         c.setFillColor(accent_dark)
-        _draw_tracked_centred(c, cx, h - 148, pal["rank_tag"], f_bold, 11.2, 1.5)
+        _draw_tracked_centred(c, cx, h - 134, pal["rank_tag"], f_bold, 10.8, 1.4)
 
-    # 4. Recipient Row: Larger Portrait | Vertical Divider | Bold Recipient Name + USN & College
-    avatar_r = 55.0
+    # 4. Recipient Row: Portrait | Vertical Divider | Bold Recipient Name + USN & College
+    avatar_r = 49.0
     avatar_cx = 252.0
-    avatar_cy = h - 224.0
+    avatar_cy = h - 196.0
 
     c.setStrokeColor(accent)
     c.setLineWidth(0.9)
-    c.circle(avatar_cx, avatar_cy, avatar_r + 5.0, fill=0, stroke=1)
+    c.circle(avatar_cx, avatar_cy, avatar_r + 4.5, fill=0, stroke=1)
 
     initials = "".join(p[0].upper() for p in name.split()[:2]) or "ST"
     avatar_png = _make_circular_avatar(photo_bytes, pal["accent"])
@@ -399,57 +434,55 @@ def generate_certificate_pdf(
     )
     if not photo_bytes:
         c.setFillColor(navy)
-        c.setFont(f_bold, 34.0)
-        c.drawCentredString(avatar_cx, avatar_cy - 11, initials)
+        c.setFont(f_bold, 30.0)
+        c.drawCentredString(avatar_cx, avatar_cy - 10, initials)
 
-    div_x = 325.0
+    div_x = 320.0
     c.setStrokeColor(colors.HexColor("#94A3B8"))
     c.setLineWidth(1.0)
-    c.line(div_x, avatar_cy - 48, div_x, avatar_cy + 48)
+    c.line(div_x, avatar_cy - 44, div_x, avatar_cy + 44)
 
-    id_x = 344.0
-    max_id_w = 442.0
+    id_x = 338.0
+    max_id_w = 448.0
 
     c.setFillColor(slate)
-    c.setFont(f_ital, 16.8)
-    c.drawString(id_x, avatar_cy + 31, "This certificate is proudly presented to")
+    c.setFont(f_reg, 15.2)
+    c.drawString(id_x, avatar_cy + 28, "This certificate is proudly presented to")
 
-    name_sz = _fit_font_size(c, name, f_bold, max_id_w, 43.0, 26.0)
+    name_sz = _fit_font_size(c, name, f_bold, max_id_w, 40.0, 24.0)
     c.setFillColor(ink)
     c.setFont(f_bold, name_sz)
-    c.drawString(id_x, avatar_cy - 12, name)
+    c.drawString(id_x, avatar_cy - 11, name)
 
     c.setStrokeColor(colors.HexColor("#94A3B8"))
     c.setLineWidth(0.95)
-    c.line(id_x, avatar_cy - 24, id_x + max_id_w, avatar_cy - 24)
+    c.line(id_x, avatar_cy - 22, id_x + max_id_w, avatar_cy - 22)
 
     usn_line = f"USN: {usn}   ·   {college}"
-    usn_sz = _fit_font_size(c, usn_line, f_reg, max_id_w, 15.2, 11.5)
+    usn_sz = _fit_font_size(c, usn_line, f_reg, max_id_w, 14.5, 11.0)
     c.setFillColor(slate)
     c.setFont(f_reg, usn_sz)
-    c.drawString(id_x, avatar_cy - 45, usn_line)
+    c.drawString(id_x, avatar_cy - 41, usn_line)
 
-    # 5. Program Citation Block (full bold reference scale filling the `<` `>` chevrons!)
+    # 5. Program Citation Block
     c.setFillColor(slate)
-    c.setFont(f_ital, 16.5)
-    c.drawCentredString(cx, h - 306, WORKSHOP_DESC_INTRO)
+    c.setFont(f_reg, 15.0)
+    c.drawCentredString(cx, h - 266, WORKSHOP_DESC_INTRO)
 
-    _draw_open_chevrons(c, left_x=196.0, right_x=814.0, y_bot=h - 388, y_top=h - 318, accent=accent)
+    _draw_open_chevrons(c, left_x=198.0, right_x=812.0, y_bot=h - 339, y_top=h - 277, accent=accent)
 
-    # Line 1: large bold filling the chevron width gracefully
-    t1_sz = _fit_font_size(c, WORKSHOP_TITLE_L1, f_bold, 558.0, 27.5, 22.0)
+    t1_sz = _fit_font_size(c, WORKSHOP_TITLE_L1, f_bold, 558.0, 26.0, 20.5)
     c.setFillColor(ink)
     c.setFont(f_bold, t1_sz)
-    c.drawCentredString(cx, h - 344, WORKSHOP_TITLE_L1)
+    c.drawCentredString(cx, h - 300, WORKSHOP_TITLE_L1)
 
-    # Line 2: "with Vector RAG Memory" matching the same bold scale
     p1, p2, p3 = "with ", "Vector RAG", " Memory"
     t2_sz = t1_sz
     w1 = c.stringWidth(p1, f_bold, t2_sz)
     w2 = c.stringWidth(p2, f_bold, t2_sz)
     w3 = c.stringWidth(p3, f_bold, t2_sz)
     t2_x = cx - (w1 + w2 + w3) / 2.0
-    t2_y = h - 376
+    t2_y = h - 329
     c.setFont(f_bold, t2_sz)
     c.setFillColor(ink)
     c.drawString(t2_x, t2_y, p1)
@@ -458,46 +491,50 @@ def generate_certificate_pdf(
     c.setFillColor(ink)
     c.drawString(t2_x + w1 + w2, t2_y, p3)
 
-    # Dark chamfered pill: "5-Day Value Added Program" (scaled up to match reference!)
-    pill_w = 378.0
-    pill_h = 33.0
-    pill_y = h - 431.0
+    # Dark chamfered pill: "5-Day Value Added Program"
+    pill_w = 356.0
+    pill_h = 28.0
+    pill_y = h - 377.0
     pill_x = cx - pill_w / 2.0
-    outer_pill = _chamfer_path(c, pill_x - 2.8, pill_y - 2.2, pill_w + 5.6, pill_h + 4.4, 16.0)
+    outer_pill = _chamfer_path(c, pill_x - 2.6, pill_y - 2.0, pill_w + 5.2, pill_h + 4.0, 14.0)
     c.setFillColor(colors.HexColor("#FCFBF7"))
     c.setStrokeColor(accent)
-    c.setLineWidth(1.1)
+    c.setLineWidth(1.05)
     c.drawPath(outer_pill, fill=1, stroke=1)
 
-    inner_pill = _chamfer_path(c, pill_x, pill_y, pill_w, pill_h, 14.5)
+    inner_pill = _chamfer_path(c, pill_x, pill_y, pill_w, pill_h, 12.8)
     c.setFillColor(pill_bg)
     c.setStrokeColor(accent_bright)
-    c.setLineWidth(0.65)
+    c.setLineWidth(0.6)
     c.drawPath(inner_pill, fill=1, stroke=1)
 
-    prog_sz = 16.5
+    prog_sz = 15.0
     prog_w = c.stringWidth(WORKSHOP_DESC_PROGRAM, f_bold, prog_sz)
-    icon_sz = 15.0
-    icon_gap = 10.0
+    icon_sz = 13.5
+    icon_gap = 9.0
     grp_x = cx - (icon_sz + icon_gap + prog_w) / 2.0
-    _draw_calendar_icon(c, grp_x, pill_y + 9.0, icon_sz, accent_bright)
+    _draw_calendar_icon(c, grp_x, pill_y + 7.5, icon_sz, accent_bright)
     c.setFillColor(colors.HexColor("#FFFFFF"))
     c.setFont(f_bold, prog_sz)
-    c.drawString(grp_x + icon_sz + icon_gap, pill_y + 11.0, WORKSHOP_DESC_PROGRAM)
+    c.drawString(grp_x + icon_sz + icon_gap, pill_y + 9.2, WORKSHOP_DESC_PROGRAM)
 
-    # Outcomes 2-line italic caption (scaled up to match reference!)
+    # Outcomes 2-line caption (single unified upright EB Garamond family)
     c.setFillColor(slate)
-    c.setFont(f_ital, 15.2)
-    c.drawCentredString(cx, h - 458, WORKSHOP_DESC_BODY_L1)
-    c.drawCentredString(cx, h - 477, WORKSHOP_DESC_BODY_L2)
+    c.setFont(f_reg, 13.8)
+    c.drawCentredString(cx, h - 399, WORKSHOP_DESC_BODY_L1)
+    c.drawCentredString(cx, h - 416, WORKSHOP_DESC_BODY_L2)
 
-    # 6. Signature Split Chamfered Submission Score & Grade Pill (larger & bolder!)
+    # Partner Logos flanking the Program Pill & Outcomes Block (Left: SPECTRA E.C.E | Right: IEEE)
+    _draw_image_fit(c, ASSETS_DIR / "logo_spectra_ece.png", cx=254.0, y_bot=165.0, max_w=80.0, max_h=80.0)
+    _draw_image_fit(c, ASSETS_DIR / "logo_ieee.png", cx=756.0, y_bot=197.0, max_w=108.0, max_h=34.0)
+
+    # 6. Signature Split Chamfered Submission Score & Grade Pill
     _draw_split_score_pill(
         c,
         cx=cx,
-        y_bot=56.0,
-        width=462.0,
-        height=49.0,
+        y_bot=127.0,
+        width=436.0,
+        height=40.0,
         score=score,
         grade=grade,
         navy=navy,
@@ -507,13 +544,43 @@ def generate_certificate_pdf(
         f_bold=f_bold,
     )
 
-    # 7. Clean Digital Footer (Date & Department only — zero signature lines, zero fake ID)
+    # 7. 2x1 Official Signature Row (Left: Co-Ordinator | Right: HOD ECE in green ink)
+    sig_line_y = 75.5
+    sig_half_w = 88.0
+
+    # Left: Co-Ordinator — Dr Munnavar Sheriff I
+    sig_l_cx = 345.0
+    _draw_image_fit(c, ASSETS_DIR / "sig_coordinator.png", cx=sig_l_cx, y_bot=sig_line_y + 2.0, max_w=112.0, max_h=44.0)
+    c.setStrokeColor(colors.HexColor("#94A3B8"))
+    c.setLineWidth(0.85)
+    c.line(sig_l_cx - sig_half_w, sig_line_y, sig_l_cx + sig_half_w, sig_line_y)
+    c.setFillColor(ink)
+    c.setFont(f_bold, 12.2)
+    c.drawCentredString(sig_l_cx, sig_line_y - 15.0, "Dr. Munnavar Sheriff I")
+    c.setFillColor(slate)
+    c.setFont(f_reg, 10.4)
+    c.drawCentredString(sig_l_cx, sig_line_y - 28.0, "Co-Ordinator")
+
+    # Right: HOD ECE — Dr Rajeshwari (green signature)
+    sig_r_cx = 665.0
+    _draw_image_fit(c, ASSETS_DIR / "sig_hod_green.png", cx=sig_r_cx, y_bot=sig_line_y + 1.0, max_w=112.0, max_h=48.0)
+    c.setStrokeColor(colors.HexColor("#94A3B8"))
+    c.setLineWidth(0.85)
+    c.line(sig_r_cx - sig_half_w, sig_line_y, sig_r_cx + sig_half_w, sig_line_y)
+    c.setFillColor(ink)
+    c.setFont(f_bold, 12.2)
+    c.drawCentredString(sig_r_cx, sig_line_y - 15.0, "Dr. Rajeshwari")
+    c.setFillColor(slate)
+    c.setFont(f_reg, 10.4)
+    c.drawCentredString(sig_r_cx, sig_line_y - 28.0, "HOD, ECE")
+
+    # 8. Clean Digital Footer
     dt_str = issue_date or date.today().strftime("%B %d, %Y")
     c.setFillColor(muted)
-    c.setFont(f_reg, 11.2)
+    c.setFont(f_reg, 10.4)
     c.drawCentredString(
         cx,
-        30.0,
+        24.0,
         f"Issued on {dt_str}   ·   Department of ECE, Acharya Institute of Technology, Bengaluru",
     )
 
